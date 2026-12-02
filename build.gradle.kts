@@ -1,37 +1,12 @@
 group = "no.nav.syfo"
 version = "1.0.0"
 
-val coroutinesVersion = "1.11.0"
-val jacksonVersion = "2.23.0"
-val kluentVersion = "1.73"
-val logbackVersion = "1.6.8"
-val ktorVersion = "3.6.1"
-val logstashEncoderVersion = "9.0"
-val prometheusVersion = "0.16.0"
-val mockkVersion = "1.14.12"
-val nimbusdsVersion = "10.10"
-val hikariVersion = "7.1.0"
-val flywayVersion = "13.13.0"
-val postgresVersion = "42.7.15"
-val testContainerVersion = "1.21.4"
-val kotlinVersion = "2.4.21"
-val swaggerUiVersion = "5.36.0"
-val kotestVersion = "6.2.7"
-val googlePostgresVersion = "1.31.1"
-val googleOauthVersion = "1.39.0"
-val kafkaVersion = "3.9.2"
-val koinVersion = "4.2.2"
-// Due to vulnerabilities
-val nettyCodecHttpVersion = "4.2.21.Final"
-val snappyJavaVersion = "1.1.10.12"
-val commonsCompressVersion = "1.28.0"
-
 plugins {
     id("application")
-    kotlin("jvm") version "2.4.21"
-    id("com.gradleup.shadow") version "9.6.1"
-    id("org.hidetake.swagger.generator") version "2.19.2" apply true
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.shadow)
+    alias(libs.plugins.swagger.generator) apply true
+    alias(libs.plugins.ktlint)
 }
 
 application {
@@ -44,73 +19,73 @@ repositories {
         url = uri("https://github-package-registry-mirror.gc.nav.no/cached/maven-release")
     }
     dependencies {
-        implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
+        implementation(libs.kotlin.stdlib)
 
-        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:$coroutinesVersion")
-        implementation("io.prometheus:simpleclient_hotspot:$prometheusVersion")
-        implementation("io.prometheus:simpleclient_common:$prometheusVersion")
+        implementation(libs.kotlinx.coroutines.slf4j)
+        implementation(libs.prometheus.simpleclient.hotspot)
+        implementation(libs.prometheus.simpleclient.common)
 
-        implementation("io.ktor:ktor-server-core:$ktorVersion")
-        implementation("io.ktor:ktor-server-netty:$ktorVersion")
+        implementation(libs.ktor.server.core)
+        implementation(libs.ktor.server.netty)
         constraints {
-            implementation("io.netty:netty-codec-http:$nettyCodecHttpVersion") {
+            implementation(libs.netty.codec.http) {
                 because("Due to vulnerabilities in netty pulled in by ktor 3.4.x")
             }
         }
-        implementation("io.ktor:ktor-server-auth:$ktorVersion")
-        implementation("io.ktor:ktor-server-auth-jwt:$ktorVersion")
-        implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
-        implementation("io.ktor:ktor-server-cors:$ktorVersion")
-        implementation("io.ktor:ktor-server-call-id:$ktorVersion")
-        implementation("io.ktor:ktor-server-status-pages:$ktorVersion")
-        implementation("io.ktor:ktor-client-core:$ktorVersion")
-        implementation("io.ktor:ktor-client-apache5:$ktorVersion")
+        implementation(libs.ktor.server.auth)
+        implementation(libs.ktor.server.auth.jwt)
+        implementation(libs.ktor.server.content.negotiation)
+        implementation(libs.ktor.server.cors)
+        implementation(libs.ktor.server.call.id)
+        implementation(libs.ktor.server.status.pages)
+        implementation(libs.ktor.client.core)
+        implementation(libs.ktor.client.apache5)
 
-        implementation("io.ktor:ktor-client-content-negotiation:$ktorVersion")
-        implementation("io.ktor:ktor-serialization-jackson:$ktorVersion")
+        implementation(libs.ktor.client.content.negotiation)
+        implementation(libs.ktor.serialization.jackson)
 
-        implementation("org.apache.kafka:kafka_2.12:$kafkaVersion")
+        implementation(libs.kafka)
         constraints {
-            implementation("org.xerial.snappy:snappy-java:$snappyJavaVersion") {
+            implementation(libs.snappy.java) {
                 because("override transient from org.apache.kafka:kafka_2.12")
             }
         }
 
-        implementation("ch.qos.logback:logback-classic:$logbackVersion")
-        implementation("net.logstash.logback:logstash-logback-encoder:$logstashEncoderVersion")
+        implementation(libs.logback.classic)
+        implementation(libs.logstash.logback.encoder)
 
-        implementation("com.fasterxml.jackson.module:jackson-module-kotlin:$jacksonVersion")
-        implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-xml:$jacksonVersion")
-        implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:$jacksonVersion")
+        implementation(libs.jackson.module.kotlin)
+        implementation(libs.jackson.dataformat.xml)
+        implementation(libs.jackson.datatype.jsr310)
 
-        implementation("com.zaxxer:HikariCP:$hikariVersion")
-        implementation("org.flywaydb:flyway-database-postgresql:$flywayVersion")
-        compileOnly("org.flywaydb:flyway-core:$flywayVersion")
-        implementation("org.postgresql:postgresql:$postgresVersion")
-        implementation("com.google.cloud.sql:postgres-socket-factory:$googlePostgresVersion")
-        implementation("com.google.oauth-client:google-oauth-client:$googleOauthVersion")
-        implementation("io.insert-koin:koin-ktor:$koinVersion")
-        implementation("io.insert-koin:koin-logger-slf4j:$koinVersion")
+        implementation(libs.hikaricp)
+        implementation(libs.flyway.database.postgresql)
+        compileOnly(libs.flyway.core)
+        implementation(libs.postgresql)
+        implementation(libs.postgres.socket.factory)
+        implementation(libs.google.oauth.client)
+        implementation(libs.koin.ktor)
+        implementation(libs.koin.logger.slf4j)
 
-        swaggerUI("org.webjars:swagger-ui:$swaggerUiVersion")
-        testImplementation("io.insert-koin:koin-test:$koinVersion")
-        testImplementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
-        testImplementation("org.amshove.kluent:kluent:$kluentVersion")
-        testImplementation("io.mockk:mockk:$mockkVersion")
-        testImplementation("org.testcontainers:postgresql:$testContainerVersion")
+        swaggerUI(libs.swagger.ui)
+        testImplementation(libs.koin.test)
+        testImplementation(libs.kotlin.test)
+        testImplementation(libs.kluent)
+        testImplementation(libs.mockk)
+        testImplementation(libs.testcontainers.postgresql)
         constraints {
-            implementation("org.apache.commons:commons-compress:$commonsCompressVersion") {
+            implementation(libs.commons.compress) {
                 because("Due to vulnerabilities from org.testcontainers:postgresql")
             }
         }
-        testImplementation("com.nimbusds:nimbus-jose-jwt:$nimbusdsVersion")
-        testImplementation("io.ktor:ktor-client-mock:$ktorVersion")
-        testImplementation("io.ktor:ktor-server-test-host:$ktorVersion") {
+        testImplementation(libs.nimbus.jose.jwt)
+        testImplementation(libs.ktor.client.mock)
+        testImplementation(libs.ktor.server.test.host) {
             exclude(group = "org.eclipse.jetty")
         }
-        testImplementation("io.kotest:kotest-runner-junit5:$kotestVersion")
-        testImplementation("io.kotest:kotest-assertions-core:$kotestVersion")
-        testImplementation("io.kotest:kotest-property:$kotestVersion")
+        testImplementation(libs.kotest.runner.junit5)
+        testImplementation(libs.kotest.assertions.core)
+        testImplementation(libs.kotest.property)
         testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     }
 
