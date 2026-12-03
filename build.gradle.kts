@@ -44,7 +44,7 @@ repositories {
         implementation(libs.ktor.client.content.negotiation)
         implementation(libs.ktor.serialization.jackson)
 
-        implementation(libs.kafka)
+        implementation(libs.kafka.clients)
         constraints {
             implementation(libs.lz4.java) {
                 because(
@@ -53,7 +53,7 @@ repositories {
                 )
             }
             implementation(libs.snappy.java) {
-                because("override transient from org.apache.kafka:kafka_2.12")
+                because("override transient from org.apache.kafka:kafka-clients")
             }
         }
 
