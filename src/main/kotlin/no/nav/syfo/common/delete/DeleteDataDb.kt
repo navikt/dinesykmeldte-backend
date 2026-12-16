@@ -3,6 +3,7 @@ package no.nav.syfo.common.delete
 import no.nav.syfo.application.database.DatabaseInterface
 import java.sql.Connection
 import java.sql.Date
+import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -94,15 +95,7 @@ class DeleteDataDb(
                     """,
                 ).use { ps ->
                     ps.setTimestamp(1, Timestamp.from(cutoff))
-                    ps.executeQuery().use { rows ->
-                        val candidates = mutableMapOf<String, MutableList<UUID>>()
-                        while (rows.next()) {
-                            val ident = rows.getString("pasient_fnr")
-                            val id = rows.getObject("hendelse_id", UUID::class.java)
-                            candidates.getOrPut(ident) { mutableListOf() }.add(id)
-                        }
-                        candidates
-                    }
+                    ps.executeQuery().use { it.hendelseIdsByIdent() }
                 }
         }
 
@@ -132,4 +125,14 @@ class DeleteDataDb(
             connection.commit()
             deleted
         }
+}
+
+private fun ResultSet.hendelseIdsByIdent(): Map<String, List<UUID>> {
+    val candidates = mutableMapOf<String, MutableList<UUID>>()
+    while (next()) {
+        val ident = getString("pasient_fnr")
+        val id = getObject("hendelse_id", UUID::class.java)
+        candidates.getOrPut(ident) { mutableListOf() }.add(id)
+    }
+    return candidates
 }

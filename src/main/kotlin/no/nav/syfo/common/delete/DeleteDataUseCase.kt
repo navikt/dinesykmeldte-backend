@@ -28,19 +28,20 @@ class DeleteDataUseCase(
                 val lookup = results[ident]
                 if (lookup is IdenterResult.Complete && lookup.outcome == "found") {
                     confirmed[ident] = lookup.identer
-                } else {
-                    val reason =
-                        when (lookup) {
-                            is IdenterResult.Complete -> "not_found"
-                            is IdenterResult.Failure -> lookup.reason.metricValue
-                            null -> IdenterFailureReason.INCOMPLETE.metricValue
-                        }
-                    val count = candidates.getValue(ident).size
-                    HENDELSE_CLEANUP_DEFERRED.labels(reason).inc(count.toDouble())
-                    if (!unresolved) {
-                        HENDELSE_CLEANUP_UNRESOLVED_RUNS.inc()
-                        unresolved = true
+                    continue
+                }
+
+                val reason =
+                    when (lookup) {
+                        is IdenterResult.Complete -> "not_found"
+                        is IdenterResult.Failure -> lookup.reason.metricValue
+                        null -> IdenterFailureReason.INCOMPLETE.metricValue
                     }
+                val count = candidates.getValue(ident).size
+                HENDELSE_CLEANUP_DEFERRED.labels(reason).inc(count.toDouble())
+                if (!unresolved) {
+                    HENDELSE_CLEANUP_UNRESOLVED_RUNS.inc()
+                    unresolved = true
                 }
             }
             if (confirmed.isNotEmpty()) {

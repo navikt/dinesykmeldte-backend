@@ -18,6 +18,8 @@ import no.nav.syfo.util.logger
 import kotlin.time.TimeSource
 
 private const val ACCESS_TOKEN_TIMEOUT_MILLIS = 2_000L
+private const val FIRST_RETRY_DELAY_MILLIS = 250L
+private const val SECOND_RETRY_DELAY_MILLIS = 500L
 
 class PdlIdenterService(
     private val pdlClient: PdlClient,
@@ -62,7 +64,7 @@ class PdlIdenterService(
     suspend fun lookupForDeletion(batch: Set<String>): Map<String, IdenterResult> {
         require(batch.size <= IDENTER_BATCH_SIZE)
         val results = lookup(batch, forDeletion = true).toMutableMap()
-        for (backoff in listOf(250L, 500L)) {
+        for (backoff in listOf(FIRST_RETRY_DELAY_MILLIS, SECOND_RETRY_DELAY_MILLIS)) {
             val pending = results.filterValues { it is IdenterResult.Failure && it.retryable }.keys
             if (pending.isEmpty()) break
             delay(backoff)
