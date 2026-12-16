@@ -34,6 +34,7 @@ import no.nav.syfo.sykmelding.model.sykmeldingstatus.SykmeldingStatusKafkaEventD
 import no.nav.syfo.util.TestDb
 import no.nav.syfo.util.createArbeidsgiverSykmelding
 import no.nav.syfo.util.objectMapper
+import no.nav.syfo.util.testScheduleSykmeldingVarselUseCase
 import org.amshove.kluent.shouldBe
 import org.amshove.kluent.shouldBeAfter
 import org.amshove.kluent.shouldBeEqualTo
@@ -60,6 +61,7 @@ class SykmeldingServiceTest :
                     pdlPersonService,
                     syfoSyketilfelleClient,
                     "prod-gcp",
+                    testScheduleSykmeldingVarselUseCase(),
                 )
 
             beforeEach {
@@ -466,6 +468,7 @@ class SykmeldingServiceTest :
                             pdlPersonService,
                             syfoSyketilfelleClient,
                             "prod-gcp",
+                            testScheduleSykmeldingVarselUseCase(),
                         )
 
                     every {
@@ -484,6 +487,7 @@ class SykmeldingServiceTest :
                             pdlPersonService,
                             syfoSyketilfelleClient,
                             "prod-gcp",
+                            testScheduleSykmeldingVarselUseCase(),
                         )
 
                     every {

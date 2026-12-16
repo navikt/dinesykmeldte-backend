@@ -100,3 +100,5 @@ spec:
       value: "false"
     - name: CONSUME_TEAM_ESYFO_NL_LEESAH_TOPIC
       value: "true"
+    - name: NARMESTELEDER_VARSEL_STORAGE_ENABLED
+      value: "false"
