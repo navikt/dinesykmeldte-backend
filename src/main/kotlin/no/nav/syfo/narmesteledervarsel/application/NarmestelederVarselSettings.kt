@@ -5,8 +5,12 @@ import java.time.Duration
 data class NarmestelederVarselSettings(
     val storageEnabled: Boolean,
     val maxAge: Duration,
+    val publishingEnabled: Boolean = false,
 ) {
     init {
+        require(storageEnabled || !publishingEnabled) {
+            "Narmesteleder varsel publishing requires storage, which also handles cancellation"
+        }
         require(!maxAge.isNegative && !maxAge.isZero) {
             "Narmesteleder varsel max age must be positive"
         }

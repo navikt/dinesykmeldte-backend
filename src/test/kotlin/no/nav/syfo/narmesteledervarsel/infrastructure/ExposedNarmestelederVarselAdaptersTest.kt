@@ -5,10 +5,12 @@ import io.kotest.matchers.shouldBe
 import no.nav.syfo.narmesteleder.createNarmestelederLeesahKafkaMessage
 import no.nav.syfo.narmesteleder.db.NarmestelederDb
 import no.nav.syfo.narmesteledervarsel.application.NewSykmeldingVarsel
+import no.nav.syfo.narmesteledervarsel.application.SendtSykmelding
 import no.nav.syfo.narmesteledervarsel.domain.CancellationReason
 import no.nav.syfo.sykmelding.db.SykmeldingDb
 import no.nav.syfo.sykmelding.db.SykmeldtDbModel
 import no.nav.syfo.util.TestDb
+import no.nav.syfo.util.createSykmeldingDbModel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -64,6 +66,7 @@ class ExposedNarmestelederVarselAdaptersTest :
         context("oppslag") {
             val narmesteledere = ExposedActiveNarmestelederLookup(TestDb.exposedDatabase)
             val sykefravaerStart = ExposedSykefravaerStartLookup(TestDb.exposedDatabase)
+            val sykmeldinger = ExposedSendtSykmeldingLookup(TestDb.exposedDatabase)
 
             test("finner aktiv leder bare for samme fnr og orgnummer") {
                 NarmestelederDb(TestDb.database).insertOrUpdate(
@@ -77,6 +80,15 @@ class ExposedNarmestelederVarselAdaptersTest :
                 narmesteledere.hasActiveNarmesteleder("fnr-1", "111") shouldBe true
                 narmesteledere.hasActiveNarmesteleder("fnr-1", "222") shouldBe false
                 narmesteledere.hasActiveNarmesteleder("fnr-2", "111") shouldBe false
+            }
+
+            test("leser fnr og orgnummer for en lagret sykmelding") {
+                SykmeldingDb(TestDb.database).insertOrUpdateSykmelding(
+                    createSykmeldingDbModel("sm-1", pasientFnr = "fnr-1", orgnummer = "111"),
+                )
+
+                sykmeldinger.find("sm-1") shouldBe SendtSykmelding("fnr-1", "111")
+                sykmeldinger.find("slettet") shouldBe null
             }
 
             test("leser startdato for sykefraværet") {

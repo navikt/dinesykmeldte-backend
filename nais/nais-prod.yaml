@@ -102,3 +102,5 @@ spec:
       value: "true"
     - name: NARMESTELEDER_VARSEL_STORAGE_ENABLED
       value: "false"
+    - name: NARMESTELEDER_VARSEL_PUBLISHING_ENABLED
+      value: "false"

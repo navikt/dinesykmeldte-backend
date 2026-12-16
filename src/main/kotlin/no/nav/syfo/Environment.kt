@@ -41,6 +41,8 @@ data class Environment(
         getEnvVar("NARMESTELEDER_VARSEL_STORAGE_ENABLED", "false").toBoolean(),
     val narmestelederVarselMaxAge: Duration =
         Duration.parse(getEnvVar("NARMESTELEDER_VARSEL_MAX_AGE", "PT72H")),
+    val narmestelederVarselPublishingEnabled: Boolean =
+        getEnvVar("NARMESTELEDER_VARSEL_PUBLISHING_ENABLED", "false").toBoolean(),
 ) {
     companion object {
         val authserver = getEnvVar("AUTH_SERVER", "localhost:6969")
