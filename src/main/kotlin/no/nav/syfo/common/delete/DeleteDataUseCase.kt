@@ -16,18 +16,19 @@ class DeleteDataUseCase(
 ) {
     suspend fun execute(): DeleteResult {
         val cutoff = Instant.now()
-        val result = database.deleteOldData(LocalDate.now().minusMonths(4), cutoff)
+        val initialDeletions = database.deleteOldData(LocalDate.now().minusMonths(4), cutoff)
         val candidates = database.hendelserWithoutExactMatch(cutoff)
         HENDELSE_CLEANUP_CANDIDATES.inc(candidates.values.sumOf { it.size.toDouble() })
-        var unresolved = false
-        var deleted = result.deletedHendelser
+
+        var countedUnresolvedRun = false
+        var deletedHendelser = initialDeletions.deletedHendelser
         for (batch in candidates.keys.chunked(IDENTER_BATCH_SIZE)) {
-            val results = pdl.lookupForDeletion(batch.toSet())
-            val confirmed = mutableMapOf<String, Set<String>>()
+            val lookups = pdl.lookupForDeletion(batch.toSet())
+            val confirmedIdenter = mutableMapOf<String, Set<String>>()
             for (ident in batch) {
-                val lookup = results[ident]
+                val lookup = lookups[ident]
                 if (lookup is IdenterResult.Complete && lookup.outcome == "found") {
-                    confirmed[ident] = lookup.identer
+                    confirmedIdenter[ident] = lookup.identer
                     continue
                 }
 
@@ -37,17 +38,17 @@ class DeleteDataUseCase(
                         is IdenterResult.Failure -> lookup.reason.metricValue
                         null -> IdenterFailureReason.INCOMPLETE.metricValue
                     }
-                val count = candidates.getValue(ident).size
-                HENDELSE_CLEANUP_DEFERRED.labels(reason).inc(count.toDouble())
-                if (!unresolved) {
+                val deferredCount = candidates.getValue(ident).size
+                HENDELSE_CLEANUP_DEFERRED.labels(reason).inc(deferredCount.toDouble())
+                if (!countedUnresolvedRun) {
                     HENDELSE_CLEANUP_UNRESOLVED_RUNS.inc()
-                    unresolved = true
+                    countedUnresolvedRun = true
                 }
             }
-            if (confirmed.isNotEmpty()) {
-                deleted += database.deleteUnmatchedHendelser(candidates, confirmed)
+            if (confirmedIdenter.isNotEmpty()) {
+                deletedHendelser += database.deleteUnmatchedHendelser(candidates, confirmedIdenter)
             }
         }
-        return result.copy(deletedHendelser = deleted)
+        return initialDeletions.copy(deletedHendelser = deletedHendelser)
     }
 }

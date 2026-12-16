@@ -53,15 +53,13 @@ class DeleteDataTest :
             val beforeUnknown = notFound.get()
             val beforeIncomplete = incomplete.get()
             IdenterFixture().use { pdl ->
+                val serverError = element("recovered", "server_error")
+                val recovered = element("recovered", entries = listOf(entry("recovered", false)))
                 pdl.response = { batch ->
                     val elements = mutableListOf<String>()
                     if ("unknown" in batch) elements.add(element("unknown", "not_found"))
-                    if ("recovered" in batch && pdl.requests == 1) {
-                        elements.add(element("recovered", "server_error"))
-                    } else if ("recovered" in batch) {
-                        elements.add(
-                            element("recovered", entries = listOf(entry("recovered", false))),
-                        )
+                    if ("recovered" in batch) {
+                        elements.add(if (pdl.requests == 1) serverError else recovered)
                     }
                     elements.add(
                         element("partial", entries = listOf(entry("partial", false), "null")),
@@ -186,12 +184,8 @@ class DeleteDataTest :
             insert("old")
             insert("future", expiry = OffsetDateTime.now().plusDays(1))
 
-            db
-                .deleteOldData(
-                    LocalDate.now().minusMonths(4),
-                    Instant.now(),
-                ).deletedHendelser shouldBe
-                1
+            val deletions = db.deleteOldData(LocalDate.now().minusMonths(4), Instant.now())
+            deletions.deletedHendelser shouldBe 1
             TestDb.getHendelse("expired") shouldBe null
             TestDb.getHendelse("old")?.pasientFnr shouldBe "old"
             TestDb.getHendelse("future")?.pasientFnr shouldBe "future"
