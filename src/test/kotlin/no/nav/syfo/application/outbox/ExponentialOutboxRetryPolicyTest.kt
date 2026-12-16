@@ -11,8 +11,8 @@ class ExponentialOutboxRetryPolicyTest :
 
         context("ventetiden dobles fra 1 minutt og stopper på 1 time") {
             val policy = ExponentialOutboxRetryPolicy(randomDouble = { 0.0 })
-            listOf(0 to 1L, 1 to 2L, 5 to 32L, 6 to 60L, 1_000 to 60L).forEach {
-                (previousFailures, minutes) ->
+            val cases = listOf(0 to 1L, 1 to 2L, 5 to 32L, 6 to 60L, 1_000 to 60L)
+            cases.forEach { (previousFailures, minutes) ->
                 test("$previousFailures tidligere feil gir $minutes minutter") {
                     policy.nextRetryAt(previousFailures, failedAt) shouldBe
                         failedAt.plus(Duration.ofMinutes(minutes))

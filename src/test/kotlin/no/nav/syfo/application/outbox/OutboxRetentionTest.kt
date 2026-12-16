@@ -16,8 +16,9 @@ class OutboxRetentionTest :
 
             fun completed(completedAt: Instant) =
                 repository.add(now.minus(Duration.ofDays(200))).also {
+                    val row = repository.row(it)
                     repository.rows[it] =
-                        repository.row(it).copy(status = OutboxStatus.SENT, completedAt = completedAt)
+                        row.copy(status = OutboxStatus.SENT, completedAt = completedAt)
                 }
             repeat(5) { completed(now.minus(retentionPeriod).minusSeconds(1)) }
             val atLimit = completed(now.minus(retentionPeriod).plusSeconds(1))
