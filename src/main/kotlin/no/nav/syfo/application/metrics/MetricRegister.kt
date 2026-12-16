@@ -5,6 +5,31 @@ import io.prometheus.client.Histogram
 
 const val METRICS_NS = "dinesykmeldte_backend"
 
+val HENDELSE_CLEANUP_CANDIDATES: Counter =
+    Counter
+        .build()
+        .namespace(METRICS_NS)
+        .name("hendelse_cleanup_candidates_total")
+        .help("Hendelser requiring an ident lookup during cleanup")
+        .register()
+
+val HENDELSE_CLEANUP_DEFERRED: Counter =
+    Counter
+        .build()
+        .namespace(METRICS_NS)
+        .name("hendelse_cleanup_deferred_total")
+        .labelNames("reason")
+        .help("Hendelser retained because the ident lookup was unresolved")
+        .register()
+
+val HENDELSE_CLEANUP_UNRESOLVED_RUNS: Counter =
+    Counter
+        .build()
+        .namespace(METRICS_NS)
+        .name("hendelse_cleanup_unresolved_runs_total")
+        .help("Cleanup runs with at least one unresolved ident lookup")
+        .register()
+
 val IDENTER_LOOKUP_COUNTER: Counter =
     Counter
         .build()

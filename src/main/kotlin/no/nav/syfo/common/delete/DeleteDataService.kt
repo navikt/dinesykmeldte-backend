@@ -8,18 +8,16 @@ import no.nav.syfo.application.leaderelection.LeaderElection
 import no.nav.syfo.application.metrics.SLETTET_COUNTER
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import java.time.LocalDate
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 class DeleteDataService(
-    private val database: DeleteDataDb,
+    private val cleanup: DeleteDataUseCase,
     private val leaderElection: LeaderElection,
 ) {
     companion object {
         val log: Logger = LoggerFactory.getLogger(DeleteDataService::class.java)
         private const val DELAY_HOURS = 12
-        private const val MONTHS_FOR_SYKMELDING = 4L
     }
 
     suspend fun start() =
@@ -29,7 +27,7 @@ class DeleteDataService(
                     delay(5.minutes)
                     if (leaderElection.isLeader()) {
                         try {
-                            val result = database.deleteOldData(getDateForDeletion())
+                            val result = cleanup.execute()
                             log.info(
                                 "Deleted ${result.deletedSykmelding} sykmeldinger, ${result.deletedSykmeldt} sykmeldte, ${result.deletedSoknader} soknader and ${result.deletedHendelser} hendelser",
                             )
@@ -45,8 +43,10 @@ class DeleteDataService(
                                 .labels(
                                     "hendelse",
                                 ).inc(result.deletedHendelser.toDouble())
-                        } catch (ex: Exception) {
-                            log.error("Could not delete data", ex)
+                        } catch (ex: CancellationException) {
+                            throw ex
+                        } catch (_: Exception) {
+                            log.error("Could not delete data")
                         }
                     }
                     delay(DELAY_HOURS.hours)
@@ -55,6 +55,4 @@ class DeleteDataService(
                 log.info("cancelled delete data job")
             }
         }
-
-    private fun getDateForDeletion() = LocalDate.now().minusMonths(MONTHS_FOR_SYKMELDING)
 }
