@@ -47,8 +47,7 @@ data class Environment(
         val dbserver = getEnvVar("DB_SERVER", "localhost:5432")
 
         @Suppress("ktlint:standard:max-line-length")
-        val dbUrl =
-            "jdbc:postgresql://$dbserver/dinesykmeldte-backend_dev?user=username&password=password&ssl=false"
+        val dbUrl = "jdbc:postgresql://$dbserver/dinesykmeldte-backend_dev?user=username&password=password&ssl=false"
 
         fun createLocal() =
             Environment(
@@ -77,9 +76,3 @@ fun getEnvVar(
     ?: defaultValue ?: throw RuntimeException("Missing required variable \"$varName\"")
 
 fun isLocalEnv(): Boolean = getEnvVar("NAIS_CLUSTER_NAME", "local") == "local"
-
-fun isProdEnv(): Boolean =
-    getEnvVar(
-        "NAIS_CLUSTER_NAME",
-        "local",
-    ) == "prod-gcp"
