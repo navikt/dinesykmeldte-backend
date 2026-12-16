@@ -17,7 +17,7 @@ class Database(
     retries: Long = 30,
     sleepTime: Long = 1_000,
 ) : DatabaseInterface {
-    private val dataSource: HikariDataSource
+    val dataSource: HikariDataSource
     override val connection: Connection
         get() = dataSource.connection
 

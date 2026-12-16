@@ -6,6 +6,7 @@ import io.mockk.mockk
 import no.nav.syfo.Environment
 import no.nav.syfo.application.database.Database
 import no.nav.syfo.application.database.DatabaseInterface
+import no.nav.syfo.application.database.connectExposed
 import no.nav.syfo.application.database.toList
 import no.nav.syfo.hendelser.db.HendelseDbModel
 import no.nav.syfo.narmesteleder.db.NarmestelederDbModel
@@ -25,6 +26,7 @@ import java.sql.Timestamp
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
+import org.jetbrains.exposed.v1.jdbc.Database as ExposedDatabase
 
 class PsqlContainer : PostgreSQLContainer<PsqlContainer>("postgres:12")
 
@@ -49,7 +51,7 @@ class MigreringsDatabase(
 class TestDb private constructor() {
     companion object {
         val database: DatabaseInterface
-
+        val exposedDatabase: ExposedDatabase
         private val psqlContainer: PsqlContainer
 
         init {
@@ -67,7 +69,9 @@ class TestDb private constructor() {
                 val mockEnv = mockk<Environment>(relaxed = true)
                 every { mockEnv.dbUrl } returns
                     "${psqlContainer.jdbcUrl}&user=${psqlContainer.username}&password=${psqlContainer.password}"
-                database = Database(mockEnv)
+                val db = Database(mockEnv)
+                database = db
+                exposedDatabase = connectExposed(db)
             } catch (ex: Exception) {
                 throw ex
             }
@@ -102,6 +106,7 @@ class TestDb private constructor() {
                     DELETE FROM sykmeldt;
                     DELETE FROM soknad;
                     DELETE FROM hendelser;
+                    DELETE FROM outbox;
                 """,
                     ).use { ps -> ps.executeUpdate() }
                 it.commit()
