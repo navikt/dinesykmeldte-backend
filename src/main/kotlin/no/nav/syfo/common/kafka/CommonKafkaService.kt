@@ -15,9 +15,13 @@ import no.nav.syfo.soknad.SoknadService
 import no.nav.syfo.sykmelding.SykmeldingService
 import no.nav.syfo.util.logger
 import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
+import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
-import java.time.Duration
-import java.time.Instant
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 class CommonKafkaService(
     private val kafkaConsumer: KafkaConsumer<String, String>,
@@ -27,8 +31,9 @@ class CommonKafkaService(
     private val sykmeldingService: SykmeldingService,
     private val soknadService: SoknadService,
     private val hendelserService: HendelserService,
+    private val restartDelay: Duration = 10.seconds,
 ) {
-    private var lastLogTime = Instant.now().toEpochMilli()
+    private var lastLogTime = Clock.System.now().toEpochMilliseconds()
     private val logTimer = 60_000L
     private val log = logger()
 
@@ -61,7 +66,7 @@ class CommonKafkaService(
                 }
             } finally {
                 try {
-                    kafkaConsumer.close(Duration.ofSeconds(3))
+                    kafkaConsumer.close(3.seconds.toJavaDuration())
                 } catch (ex: Exception) {
                     log.warn("Error closing kafka consumer during shutdown", ex)
                 }
@@ -71,7 +76,7 @@ class CommonKafkaService(
     private suspend fun restartConsumerAfterFailure() {
         kafkaConsumer.unsubscribe()
         KAFKA_CONSUMER_RESTART_COUNTER.inc()
-        delay(10_000)
+        delay(restartDelay)
     }
 
     private fun determineTopics(): List<String> {
@@ -96,7 +101,7 @@ class CommonKafkaService(
     private suspend fun start() {
         var processedMessages = 0
         while (applicationState.ready) {
-            val records = kafkaConsumer.poll(Duration.ofSeconds(10))
+            val records = kafkaConsumer.poll(10.seconds.toJavaDuration())
             records.forEach {
                 try {
                     when (it.topic()) {
@@ -120,21 +125,32 @@ class CommonKafkaService(
                             )
                         }
 
-                        environment.sendtSykmeldingTopic ->
+                        environment.sendtSykmeldingTopic -> {
                             sykmeldingService.handleSendtSykmeldingKafkaMessage(it)
+                        }
 
-                        environment.sykepengesoknadTopic -> soknadService.handleSykepengesoknad(it)
-                        environment.hendelserTopic -> hendelserService.handleHendelse(it)
-                        else ->
+                        environment.sykepengesoknadTopic -> {
+                            soknadService.handleSykepengesoknad(it)
+                        }
+
+                        environment.hendelserTopic -> {
+                            hendelserService.handleHendelse(it)
+                        }
+
+                        else -> {
                             throw IllegalStateException(
                                 "Har mottatt melding på ukjent topic: ${it.topic()}",
                             )
+                        }
                     }
                 } catch (ex: NameNotFoundInPdlException) {
                     log.warn(
                         "Could not find name in PDL skipping, topic ${it.topic()}: partition: ${it.partition()} offset: ${it.offset()}",
                     )
                 }
+                // Commit only after the record is fully processed or intentionally skipped.
+                val partition = TopicPartition(it.topic(), it.partition())
+                kafkaConsumer.commitSync(mapOf(partition to OffsetAndMetadata(it.offset() + 1)))
             }
             processedMessages += records.count()
             processedMessages = logProcessedMessages(processedMessages)
@@ -142,7 +158,7 @@ class CommonKafkaService(
     }
 
     private fun logProcessedMessages(processedMessages: Int): Int {
-        val currentLogTime = Instant.now().toEpochMilli()
+        val currentLogTime = Clock.System.now().toEpochMilliseconds()
         if (processedMessages > 0 && currentLogTime - lastLogTime > logTimer) {
             log.info("Processed $processedMessages messages")
             lastLogTime = currentLogTime
