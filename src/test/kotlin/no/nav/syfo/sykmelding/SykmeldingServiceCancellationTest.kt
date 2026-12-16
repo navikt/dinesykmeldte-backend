@@ -55,6 +55,7 @@ class SykmeldingServiceCancellationTest :
                     pdlPersonService = pdlPersonService,
                     syfoSyketilfelleClient = mockk<SyfoSyketilfelleClient>(),
                     cluster = "prod-gcp",
+                    scheduleSykmeldingVarsel = mockk(),
                 )
             val serviceLogger = LoggerFactory.getLogger(SykmeldingService::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }

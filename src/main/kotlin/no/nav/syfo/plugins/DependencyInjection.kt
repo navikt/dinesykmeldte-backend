@@ -25,6 +25,7 @@ import no.nav.syfo.narmesteleder.NarmestelederService
 import no.nav.syfo.narmesteleder.RelationScopeService
 import no.nav.syfo.narmesteleder.client.EsyfoNarmestelederClient
 import no.nav.syfo.narmesteleder.db.NarmestelederDb
+import no.nav.syfo.narmesteledervarsel.narmestelederVarselModule
 import no.nav.syfo.pdl.client.PdlClient
 import no.nav.syfo.pdl.service.PdlIdenterService
 import no.nav.syfo.pdl.service.PdlPersonService
@@ -60,6 +61,7 @@ fun Application.configureDependencies() {
             httpClient(),
             authModule(),
             databaseModule(),
+            narmestelederVarselModule(),
             servicesModule(),
             commonKafkaConsumer(),
         )
@@ -101,7 +103,15 @@ private fun servicesModule() =
                 get(),
             )
         }
-        single { SykmeldingService(SykmeldingDb(get()), get(), get(), get<Environment>().cluster) }
+        single {
+            SykmeldingService(
+                SykmeldingDb(get()),
+                get(),
+                get(),
+                get<Environment>().cluster,
+                get(),
+            )
+        }
         single { VirksomhetService(VirksomhetDb(get()), get()) }
         single {
             NarmestelederService(
@@ -140,7 +150,11 @@ private fun commonKafkaConsumer() =
         }
     }
 
-private fun databaseModule() = module { single<DatabaseInterface> { Database(get()) } }
+private fun databaseModule() =
+    module {
+        single { Database(get()) }
+        single<DatabaseInterface> { get<Database>() }
+    }
 
 private fun httpClient() =
     module {

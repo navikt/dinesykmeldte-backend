@@ -1,6 +1,7 @@
 package no.nav.syfo
 
 import no.nav.syfo.texas.TexasEnvironment
+import java.time.Duration
 
 data class Environment(
     val applicationPort: Int = getEnvVar("APPLICATION_PORT", "8080").toInt(),
@@ -36,6 +37,10 @@ data class Environment(
             "CONSUME_TEAM_ESYFO_NL_LEESAH_TOPIC",
             "false",
         ).toBoolean(),
+    val narmestelederVarselStorageEnabled: Boolean =
+        getEnvVar("NARMESTELEDER_VARSEL_STORAGE_ENABLED", "false").toBoolean(),
+    val narmestelederVarselMaxAge: Duration =
+        Duration.parse(getEnvVar("NARMESTELEDER_VARSEL_MAX_AGE", "PT72H")),
 ) {
     companion object {
         val authserver = getEnvVar("AUTH_SERVER", "localhost:6969")
