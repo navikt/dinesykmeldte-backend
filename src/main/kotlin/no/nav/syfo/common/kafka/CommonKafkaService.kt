@@ -14,6 +14,7 @@ import no.nav.syfo.pdl.exceptions.PdlPersonoppslagFailedException
 import no.nav.syfo.soknad.SoknadService
 import no.nav.syfo.sykmelding.SykmeldingService
 import no.nav.syfo.util.logger
+import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.common.TopicPartition
@@ -66,7 +67,7 @@ class CommonKafkaService(
                 }
             } finally {
                 try {
-                    kafkaConsumer.close(3.seconds.toJavaDuration())
+                    kafkaConsumer.close(CloseOptions.timeout(3.seconds.toJavaDuration()))
                 } catch (ex: Exception) {
                     log.warn("Error closing kafka consumer during shutdown", ex)
                 }
