@@ -45,3 +45,7 @@ CREATE INDEX idx_outbox_expired_claim
 CREATE INDEX idx_outbox_unresolved_failure
     ON outbox (message_type, failure_count DESC)
     WHERE status IN ('READY', 'CLAIMED') AND failure_count > 0;
+
+CREATE INDEX idx_outbox_pending_external_ref
+    ON outbox (message_type, external_ref)
+    WHERE status IN ('READY', 'CLAIMED');
