@@ -10,6 +10,7 @@ import no.nav.syfo.pdl.cache.CacheError
 import no.nav.syfo.pdl.cache.CacheOperation
 import no.nav.syfo.pdl.cache.CacheWarnings
 import no.nav.syfo.pdl.cache.IdenterCache
+import no.nav.syfo.pdl.cache.IdenterCacheRead
 import no.nav.syfo.pdl.cache.NoIdenterCache
 import no.nav.syfo.pdl.client.IDENTER_LOOKUP_TIMEOUT_MILLIS
 import no.nav.syfo.pdl.client.PdlClient
@@ -32,52 +33,7 @@ class PdlIdenterService(
     suspend fun hentIdenter(identer: Collection<String>): Map<String, Set<String>> {
         val requested = identer.toSet()
         if (requested.isEmpty()) return emptyMap()
-        val cached =
-            try {
-                withTimeoutOrNull(CACHE_TIMEOUT_MILLIS) { cache.read(requested) }
-                    .also {
-                        if (it == null) cacheWarnings.warn(CacheOperation.READ, CacheError.TIMEOUT)
-                    }
-            } catch (exception: CancellationException) {
-                throw exception
-            } catch (_: Exception) {
-                cacheWarnings.warn(CacheOperation.READ, CacheError.UNAVAILABLE)
-                null
-            }
-        val hits = cacheable(cached?.hits.orEmpty())
-        if (cached == null) {
-            PDL_CACHE_COUNTER.labels("identer", "read_error").inc()
-        } else {
-            requested.forEach { ident ->
-                val result =
-                    when (ident) {
-                        in hits -> "hit"
-                        in cached.invalid -> "invalid"
-                        else -> "miss"
-                    }
-                PDL_CACHE_COUNTER.labels("identer", result).inc()
-            }
-        }
-        val fresh = lookup(requested - hits.keys)
-        val toCache = cacheable(fresh)
-        if (cached != null && toCache.isNotEmpty()) {
-            val written =
-                try {
-                    withTimeoutOrNull(CACHE_TIMEOUT_MILLIS) {
-                        cache.write(toCache)
-                        true
-                    } ?: false
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: Exception) {
-                    false
-                }
-            if (!written) {
-                PDL_CACHE_COUNTER.labels("identer", "write_error").inc()
-                cacheWarnings.warn(CacheOperation.WRITE, CacheError.UNAVAILABLE)
-            }
-        }
-        val answers = hits + fresh
+        val answers = lookupWithCache(requested)
         val fallbackCounts = mutableMapOf<IdenterFailureReason, Int>()
         val resolved =
             requested.associateWith { ident ->
@@ -110,8 +66,59 @@ class PdlIdenterService(
         return resolved
     }
 
+    private suspend fun lookupWithCache(requested: Set<String>): Map<String, IdenterResult> {
+        val cached = readCache(requested)
+        if (cached == null) {
+            PDL_CACHE_COUNTER.labels("identer", "read_error").inc()
+            return lookup(requested)
+        }
+
+        val hits = cacheableExactMatches(cached.hits)
+        requested.forEach { ident ->
+            val outcome =
+                when (ident) {
+                    in hits -> "hit"
+                    in cached.invalid -> "invalid"
+                    else -> "miss"
+                }
+            PDL_CACHE_COUNTER.labels("identer", outcome).inc()
+        }
+
+        val fresh = lookup(requested - hits.keys)
+        val toCache = cacheableExactMatches(fresh)
+        if (toCache.isNotEmpty()) writeCache(toCache)
+        return hits + fresh
+    }
+
+    private suspend fun readCache(requested: Set<String>): IdenterCacheRead? =
+        try {
+            val cached = withTimeoutOrNull(CACHE_TIMEOUT_MILLIS) { cache.read(requested) }
+            if (cached == null) cacheWarnings.warn(CacheOperation.READ, CacheError.TIMEOUT)
+            cached
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            cacheWarnings.warn(CacheOperation.READ, CacheError.UNAVAILABLE)
+            null
+        }
+
+    private suspend fun writeCache(results: Map<String, IdenterResult.Complete>) {
+        val written =
+            try {
+                withTimeoutOrNull(CACHE_TIMEOUT_MILLIS) { cache.write(results) } != null
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                false
+            }
+        if (!written) {
+            PDL_CACHE_COUNTER.labels("identer", "write_error").inc()
+            cacheWarnings.warn(CacheOperation.WRITE, CacheError.UNAVAILABLE)
+        }
+    }
+
     // A cached history could hide a competing leader relation on a newly added ident.
-    private fun cacheable(
+    private fun cacheableExactMatches(
         results: Map<String, IdenterResult>,
     ): Map<String, IdenterResult.Complete> =
         buildMap {
