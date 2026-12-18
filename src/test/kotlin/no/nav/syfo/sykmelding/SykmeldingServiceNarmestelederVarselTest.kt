@@ -4,9 +4,16 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import no.nav.syfo.common.kafka.createCommonKafkaService
 import no.nav.syfo.narmesteleder.createNarmestelederLeesahKafkaMessage
 import no.nav.syfo.narmesteleder.db.NarmestelederDb
+import no.nav.syfo.narmesteledervarsel.application.NewSykmeldingVarsel
+import no.nav.syfo.narmesteledervarsel.application.SykmeldingVarselQueue
+import no.nav.syfo.narmesteledervarsel.infrastructure.ExposedSykmeldingVarselQueue
 import no.nav.syfo.pdl.exceptions.PdlPersonoppslagFailedException
 import no.nav.syfo.pdl.model.Navn
 import no.nav.syfo.pdl.model.PdlPerson
@@ -21,7 +28,15 @@ import no.nav.syfo.sykmelding.model.sykmeldingstatus.BrukerSvarDTO
 import no.nav.syfo.sykmelding.model.sykmeldingstatus.SporsmalSvarDTO
 import no.nav.syfo.util.TestDb
 import no.nav.syfo.util.narmestelederVarselStatuses
+import no.nav.syfo.util.objectMapper
 import no.nav.syfo.util.testScheduleSykmeldingVarselUseCase
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.apache.kafka.clients.consumer.ConsumerRecords
+import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.WakeupException
+import java.time.Duration
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.test.assertFailsWith
@@ -104,6 +119,51 @@ class SykmeldingServiceNarmestelederVarselTest :
 
             narmestelederVarselStatuses() shouldBe mapOf("sm-1" to "CANCELLED")
         }
+
+        test("feilet lagring av varsel committer ikke offset, og replay lagrer ett varsel") {
+            val topic = "teamsykmelding.syfo-sendt-sykmelding"
+            val partition = TopicPartition(topic, 0)
+            val sykmelding = objectMapper.writeValueAsString(getSendtSykmeldingKafkaMessage("sm-1"))
+            val record = ConsumerRecord(topic, 0, 0, "sm-1", sykmelding)
+            val records = ConsumerRecords(mapOf(partition to listOf(record)))
+            val kafkaConsumer = mockk<KafkaConsumer<String, String>>(relaxed = true)
+            var pollCount = 0
+            every { kafkaConsumer.poll(any<Duration>()) } answers {
+                if (pollCount++ < 2) records else throw WakeupException()
+            }
+            var sykmeldingLagretEtterFeil = false
+            var varselEtterFeil: Map<String, String>? = null
+            every { kafkaConsumer.unsubscribe() } answers {
+                sykmeldingLagretEtterFeil = TestDb.getSykmelding("sm-1") != null
+                varselEtterFeil = narmestelederVarselStatuses()
+            }
+            var varselVedCommit: Map<String, String>? = null
+            every {
+                kafkaConsumer.commitSync(any<Map<TopicPartition, OffsetAndMetadata>>())
+            } answers { varselVedCommit = narmestelederVarselStatuses() }
+            val service =
+                createCommonKafkaService(
+                    kafkaConsumer,
+                    sykmeldingService =
+                        sykmeldingServiceMedFeilendeForsteLagring(
+                            pdlPersonService,
+                            syfoSyketilfelleClient,
+                        ),
+                    restartDelay = kotlin.time.Duration.ZERO,
+                )
+
+            runBlocking { service.startConsumer() }
+
+            sykmeldingLagretEtterFeil shouldBe true
+            varselEtterFeil shouldBe emptyMap()
+            varselVedCommit shouldBe mapOf("sm-1" to "READY")
+            verify(exactly = 1) {
+                kafkaConsumer.commitSync(mapOf(partition to OffsetAndMetadata(1)))
+            }
+            verify(exactly = 1) {
+                kafkaConsumer.commitSync(any<Map<TopicPartition, OffsetAndMetadata>>())
+            }
+        }
     })
 
 private fun SendtSykmeldingKafkaMessage.korrigering(riktigNarmesteLeder: String? = null) =
@@ -135,3 +195,25 @@ private fun utdatertSykmelding(sykmeldingId: String) =
                 ),
             ),
     )
+
+private fun sykmeldingServiceMedFeilendeForsteLagring(
+    pdlPersonService: PdlPersonService,
+    syfoSyketilfelleClient: SyfoSyketilfelleClient,
+): SykmeldingService {
+    val queue = ExposedSykmeldingVarselQueue(TestDb.exposedDatabase)
+    var attempts = 0
+    val feilerForsteGang =
+        object : SykmeldingVarselQueue by queue {
+            override suspend fun schedule(varsel: NewSykmeldingVarsel): Boolean {
+                if (attempts++ == 0) throw IllegalStateException("Simulert databasefeil")
+                return queue.schedule(varsel)
+            }
+        }
+    return SykmeldingService(
+        SykmeldingDb(TestDb.database),
+        pdlPersonService,
+        syfoSyketilfelleClient,
+        "prod-gcp",
+        testScheduleSykmeldingVarselUseCase(queue = feilerForsteGang),
+    )
+}

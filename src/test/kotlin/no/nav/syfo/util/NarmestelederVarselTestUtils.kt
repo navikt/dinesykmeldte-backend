@@ -2,6 +2,7 @@ package no.nav.syfo.util
 
 import no.nav.syfo.narmesteledervarsel.application.NarmestelederVarselSettings
 import no.nav.syfo.narmesteledervarsel.application.ScheduleSykmeldingVarselUseCase
+import no.nav.syfo.narmesteledervarsel.application.SykmeldingVarselQueue
 import no.nav.syfo.narmesteledervarsel.infrastructure.ExposedActiveNarmestelederLookup
 import no.nav.syfo.narmesteledervarsel.infrastructure.ExposedSykefravaerStartLookup
 import no.nav.syfo.narmesteledervarsel.infrastructure.ExposedSykmeldingVarselQueue
@@ -12,8 +13,9 @@ import java.time.Duration
 fun testScheduleSykmeldingVarselUseCase(
     storageEnabled: Boolean = true,
     clock: Clock = Clock.systemUTC(),
+    queue: SykmeldingVarselQueue = ExposedSykmeldingVarselQueue(TestDb.exposedDatabase),
 ) = ScheduleSykmeldingVarselUseCase(
-    queue = ExposedSykmeldingVarselQueue(TestDb.exposedDatabase),
+    queue = queue,
     narmesteledere = ExposedActiveNarmestelederLookup(TestDb.exposedDatabase),
     sykefravaerStart = ExposedSykefravaerStartLookup(TestDb.exposedDatabase),
     metrics = NarmestelederVarselMetrics,
