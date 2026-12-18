@@ -1,6 +1,7 @@
 package no.nav.syfo
 
 import no.nav.syfo.texas.TexasEnvironment
+import java.time.Duration
 
 data class Environment(
     val applicationPort: Int = getEnvVar("APPLICATION_PORT", "8080").toInt(),
@@ -36,14 +37,17 @@ data class Environment(
             "CONSUME_TEAM_ESYFO_NL_LEESAH_TOPIC",
             "false",
         ).toBoolean(),
+    val narmestelederVarselStorageEnabled: Boolean =
+        getEnvVar("NARMESTELEDER_VARSEL_STORAGE_ENABLED", "false").toBoolean(),
+    val narmestelederVarselMaxAge: Duration =
+        Duration.parse(getEnvVar("NARMESTELEDER_VARSEL_MAX_AGE", "PT72H")),
 ) {
     companion object {
         val authserver = getEnvVar("AUTH_SERVER", "localhost:6969")
         val dbserver = getEnvVar("DB_SERVER", "localhost:5432")
 
         @Suppress("ktlint:standard:max-line-length")
-        val dbUrl =
-            "jdbc:postgresql://$dbserver/dinesykmeldte-backend_dev?user=username&password=password&ssl=false"
+        val dbUrl = "jdbc:postgresql://$dbserver/dinesykmeldte-backend_dev?user=username&password=password&ssl=false"
 
         fun createLocal() =
             Environment(
@@ -72,9 +76,3 @@ fun getEnvVar(
     ?: defaultValue ?: throw RuntimeException("Missing required variable \"$varName\"")
 
 fun isLocalEnv(): Boolean = getEnvVar("NAIS_CLUSTER_NAME", "local") == "local"
-
-fun isProdEnv(): Boolean =
-    getEnvVar(
-        "NAIS_CLUSTER_NAME",
-        "local",
-    ) == "prod-gcp"

@@ -332,7 +332,7 @@ class CommonKafkaServiceTest :
         }
     })
 
-private fun createCommonKafkaService(
+internal fun createCommonKafkaService(
     kafkaConsumer: KafkaConsumer<String, String>,
     applicationState: ApplicationState = ApplicationState(),
     sykmeldingService: SykmeldingService = mockk(relaxed = true),
