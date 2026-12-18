@@ -6,11 +6,13 @@ import ch.qos.logback.core.OutputStreamAppender
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.kotest.core.spec.style.FunSpec
+import io.mockk.MockKMatcherScope
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -31,15 +33,18 @@ import no.nav.syfo.soknad.SoknadService
 import no.nav.syfo.sykmelding.SykmeldingService
 import no.nav.syfo.util.objectMapper
 import org.amshove.kluent.shouldBeEqualTo
+import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.Duration
+import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -113,7 +118,70 @@ class CommonKafkaServiceTest :
                     exactly = 1,
                 ) { sykmeldingService.handleSendtSykmeldingKafkaMessage(nextRecord) }
                 verify(exactly = 0) { kafkaConsumer.unsubscribe() }
-                verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+                verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
+                verify {
+                    kafkaConsumer.commitSync(committed(topic, 0, 1))
+                    kafkaConsumer.commitSync(committed(topic, 0, 2))
+                }
+            }
+        }
+
+        test("committer offset + 1 for hver vellykket record, uansett topic") {
+            val sendtTopic = "teamsykmelding.syfo-sendt-sykmelding"
+            val soknadTopic = "flex.sykepengesoknad"
+            val sykmeldingRecord = ConsumerRecord(sendtTopic, 2, 5, "sm", "{}")
+            val soknadRecord = ConsumerRecord(soknadTopic, 0, 7, "soknad", "{}")
+            val kafkaConsumer = mockk<KafkaConsumer<String, String>>(relaxed = true)
+            var pollCount = 0
+            every { kafkaConsumer.poll(any<Duration>()) } answers {
+                if (pollCount++ == 0) {
+                    recordsOf(sykmeldingRecord, soknadRecord)
+                } else {
+                    throw WakeupException()
+                }
+            }
+
+            runBlocking { createCommonKafkaService(kafkaConsumer).startConsumer() }
+
+            verifyOrder {
+                kafkaConsumer.commitSync(committed(sendtTopic, 2, 6))
+                kafkaConsumer.commitSync(committed(soknadTopic, 0, 8))
+            }
+        }
+
+        test("en record som feiler committes ikke og behandles på nytt etter restart") {
+            val topic = "teamsykmelding.syfo-sendt-sykmelding"
+            val ok = ConsumerRecord(topic, 0, 0, "ok", "{}")
+            val failing = ConsumerRecord(topic, 0, 1, "failing", "{}")
+            val kafkaConsumer = mockk<KafkaConsumer<String, String>>(relaxed = true)
+            var pollCount = 0
+            every { kafkaConsumer.poll(any<Duration>()) } answers {
+                when (pollCount++) {
+                    0 -> recordsOf(ok, failing)
+                    1 -> recordsOf(failing)
+                    else -> throw WakeupException()
+                }
+            }
+            val sykmeldingService = mockk<SykmeldingService>()
+            coEvery { sykmeldingService.handleSendtSykmeldingKafkaMessage(ok) } returns Unit
+            coEvery { sykmeldingService.handleSendtSykmeldingKafkaMessage(failing) } throws
+                IllegalStateException("db nede") andThen Unit
+
+            runBlocking {
+                createCommonKafkaService(
+                    kafkaConsumer,
+                    sykmeldingService = sykmeldingService,
+                    restartDelay = kotlin.time.Duration.ZERO,
+                ).startConsumer()
+            }
+
+            verifyOrder {
+                kafkaConsumer.commitSync(committed(topic, 0, 1))
+                kafkaConsumer.unsubscribe()
+                kafkaConsumer.commitSync(committed(topic, 0, 2))
+            }
+            verify(exactly = 2) {
+                kafkaConsumer.commitSync(any<Map<TopicPartition, OffsetAndMetadata>>())
             }
         }
 
@@ -126,7 +194,7 @@ class CommonKafkaServiceTest :
                 commonKafkaService.startConsumer()
             }
 
-            verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+            verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
             verify(exactly = 0) { kafkaConsumer.close() }
             verify(exactly = 0) { kafkaConsumer.unsubscribe() }
         }
@@ -135,7 +203,7 @@ class CommonKafkaServiceTest :
             val kafkaConsumer = mockk<KafkaConsumer<String, String>>(relaxed = true)
             every { kafkaConsumer.poll(any<Duration>()) } throws WakeupException()
             every {
-                kafkaConsumer.close(Duration.ofSeconds(3))
+                kafkaConsumer.close(closeWithThreeSecondTimeout())
             } throws RuntimeException("close failed")
             val commonKafkaService = createCommonKafkaService(kafkaConsumer)
 
@@ -143,7 +211,7 @@ class CommonKafkaServiceTest :
                 commonKafkaService.startConsumer()
             }
 
-            verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+            verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
             verify(exactly = 0) { kafkaConsumer.close() }
             verify(exactly = 0) { kafkaConsumer.unsubscribe() }
         }
@@ -159,7 +227,7 @@ class CommonKafkaServiceTest :
                 }
             }
 
-            verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+            verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
             verify(exactly = 0) { kafkaConsumer.close() }
             verify(exactly = 0) { kafkaConsumer.unsubscribe() }
         }
@@ -183,7 +251,7 @@ class CommonKafkaServiceTest :
             verify(exactly = 1) { kafkaConsumer.subscribe(any<Collection<String>>()) }
             verify(exactly = 1) { kafkaConsumer.poll(Duration.ofSeconds(10)) }
             verify(exactly = 1) { kafkaConsumer.unsubscribe() }
-            verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+            verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
             verify(exactly = 0) { kafkaConsumer.close() }
         }
 
@@ -251,7 +319,7 @@ class CommonKafkaServiceTest :
                 PDL_PERSONOPPSLAG_FAILED
             assertFalse(logs.any { it["level"]?.asText() == "WARN" })
             verify(exactly = 1) { kafkaConsumer.unsubscribe() }
-            verify(exactly = 1) { kafkaConsumer.close(Duration.ofSeconds(3)) }
+            verify(exactly = 1) { kafkaConsumer.close(closeWithThreeSecondTimeout()) }
         }
 
         test("kafkaWakeup delegere til underliggende consumer") {
@@ -268,6 +336,7 @@ private fun createCommonKafkaService(
     kafkaConsumer: KafkaConsumer<String, String>,
     applicationState: ApplicationState = ApplicationState(),
     sykmeldingService: SykmeldingService = mockk(relaxed = true),
+    restartDelay: kotlin.time.Duration = kotlin.time.Duration.parse("10s"),
 ): CommonKafkaService {
     val environment = mockk<Environment>()
     every { environment.narmestelederLeesahTopic } returns
@@ -288,8 +357,12 @@ private fun createCommonKafkaService(
         sykmeldingService = sykmeldingService,
         soknadService = mockk<SoknadService>(relaxed = true),
         hendelserService = mockk<HendelserService>(relaxed = true),
+        restartDelay = restartDelay,
     )
 }
+
+private fun recordsOf(vararg records: ConsumerRecord<String, String>) =
+    ConsumerRecords(records.groupBy { TopicPartition(it.topic(), it.partition()) })
 
 private suspend fun captureKafkaFlowLogs(block: suspend () -> Unit): List<JsonNode> {
     val loggerContext = LoggerFactory.getILoggerFactory() as LoggerContext
@@ -329,3 +402,12 @@ private suspend fun captureKafkaFlowLogs(block: suspend () -> Unit): List<JsonNo
         .map(objectMapper::readTree)
         .toList()
 }
+
+private fun committed(
+    topic: String,
+    partition: Int,
+    nextOffset: Long,
+) = mapOf(TopicPartition(topic, partition) to OffsetAndMetadata(nextOffset))
+
+private fun MockKMatcherScope.closeWithThreeSecondTimeout() =
+    match<CloseOptions> { it.timeout() == Optional.of(Duration.ofSeconds(3)) }

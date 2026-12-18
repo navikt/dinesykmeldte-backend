@@ -128,6 +128,7 @@ private fun commonKafkaConsumer() =
                         .also {
                             it[ConsumerConfig.AUTO_OFFSET_RESET_CONFIG] = "earliest"
                             it[ConsumerConfig.MAX_POLL_RECORDS_CONFIG] = 100
+                            it[ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG] = false
                         }.toConsumerConfig(
                             "esyfo-dinesykmeldte-backend",
                             StringDeserializer::class,
