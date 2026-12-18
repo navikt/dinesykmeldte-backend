@@ -168,18 +168,16 @@ private fun GetIdenterResponse.toIdenterResults(
             "not_found" -> IdenterResult.Complete(setOf(ident), "not_found")
             "bad_request" -> IdenterResult.Failure(IdenterFailureReason.BAD_REQUEST)
             "ok" -> {
-                // PDL returns null when the person is not found or the ident is invalid.
-                val entries = element.identer
+                val entries = element.identer.orEmpty()
                 val folkeregisteridenter =
-                    entries.orEmpty().filterNotNull().filter {
-                        it.gruppe ==
-                            "FOLKEREGISTERIDENT"
-                    }
+                    entries.filterNotNull().filter { it.gruppe == "FOLKEREGISTERIDENT" }
                 val resolved = folkeregisteridenter.mapNotNull { it.ident }.toSet()
                 if (
-                    entries != null &&
+                    entries.none { it?.gruppe.isNullOrBlank() } &&
                     folkeregisteridenter.count { it.historisk == false } == 1 &&
-                    folkeregisteridenter.all { it.ident != null && it.historisk != null } &&
+                    folkeregisteridenter.all {
+                        !it.ident.isNullOrBlank() && it.historisk != null
+                    } &&
                     ident in resolved
                 ) {
                     IdenterResult.Complete(resolved, "found")

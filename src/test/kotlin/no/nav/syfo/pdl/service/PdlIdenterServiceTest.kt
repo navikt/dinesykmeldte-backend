@@ -93,11 +93,19 @@ class PdlIdenterServiceTest :
             "requested ident absent" to listOf(entry(OLD, false)),
             "missing history flag" to
                 listOf("""{"ident":"$CURRENT","gruppe":"FOLKEREGISTERIDENT"}"""),
+            "null history entry" to listOf(entry(CURRENT, false), "null"),
+            "partial history" to listOf(entry(CURRENT, false), entry(OLD, true), "null"),
+            "missing group" to
+                listOf(entry(CURRENT, false), """{"ident":"$OLD","historisk":true}"""),
+            "blank historical ident" to listOf(entry(CURRENT, false), entry(" ", true)),
         ).forEach { (name, entries) ->
-            test("$name falls back") {
-                IdenterFixture().use { f ->
+            test("$name falls back without caching the incomplete result") {
+                IdenterFixture(MemoryIdenterCache()).use { f ->
                     f.response = { bolk(element(CURRENT, entries = entries)) }
                     assertEquals(setOf(CURRENT), f.service.hentIdenter(listOf(CURRENT))[CURRENT])
+                    f.response = { bolk(element(CURRENT)) }
+                    val retry = f.service.hentIdenter(listOf(CURRENT))
+                    assertEquals(setOf(CURRENT, OLD), retry[CURRENT])
                 }
             }
         }
@@ -205,6 +213,7 @@ class PdlIdenterServiceTest :
 
         test("explicit no-op cache looks up all requested identer again") {
             IdenterFixture().use { f ->
+                f.response = { bolk(element(CURRENT)) }
                 assertEquals(setOf(CURRENT, OLD), f.service.hentIdenter(listOf(CURRENT))[CURRENT])
                 f.response = { bolk(element(CURRENT, "not_found")) }
                 assertEquals(
@@ -217,7 +226,7 @@ class PdlIdenterServiceTest :
         }
 
         test(
-            "warm hits skip token and PDL, count outcomes, do not refresh or fan out aliases",
+            "warm exact matches skip token and PDL, count outcomes and do not refresh",
         ) {
             val cache = MemoryIdenterCache()
             IdenterFixture(cache).use { f ->
@@ -225,13 +234,13 @@ class PdlIdenterServiceTest :
                 val hitBefore = PDL_CACHE_COUNTER.labels("identer", "hit").get()
                 val missBefore = PDL_CACHE_COUNTER.labels("identer", "miss").get()
                 assertEquals(
-                    setOf(CURRENT, OLD),
+                    setOf(CURRENT),
                     f.service.hentIdenter(listOf(CURRENT))[CURRENT],
                 )
                 assertEquals(setOf(CURRENT), cache.entries.keys)
                 cache.now = 299
                 assertEquals(
-                    setOf(CURRENT, OLD),
+                    setOf(CURRENT),
                     f.service.hentIdenter(listOf(CURRENT))[CURRENT],
                 )
                 assertEquals(300L, cache.entries.getValue(CURRENT).first)
@@ -265,7 +274,7 @@ class PdlIdenterServiceTest :
                 val before = IDENTER_LOOKUP_COUNTER.labels("fallback").get()
                 assertEquals(
                     mapOf(
-                        CURRENT to setOf(CURRENT, OLD),
+                        CURRENT to setOf(CURRENT),
                         OLD to setOf(OLD),
                         OTHER to setOf(OTHER),
                     ),
@@ -283,13 +292,13 @@ class PdlIdenterServiceTest :
         test("invalid entries are per-entry misses and do not discard other hits") {
             val cache = MemoryIdenterCache()
             cache.entries[CURRENT] =
-                300L to IdenterResult.Complete(setOf(CURRENT, OLD), "found")
+                300L to IdenterResult.Complete(setOf(CURRENT), "found")
             cache.invalid = setOf(OTHER)
             IdenterFixture(cache).use { f ->
                 f.response = { bolk(element(OTHER, "not_found")) }
                 val before = PDL_CACHE_COUNTER.labels("identer", "invalid").get()
                 val result = f.service.hentIdenter(listOf(CURRENT, OTHER))
-                assertEquals(setOf(CURRENT, OLD), result[CURRENT])
+                assertEquals(setOf(CURRENT), result[CURRENT])
                 assertEquals(setOf(OTHER), result[OTHER])
                 assertEquals(listOf(listOf(OTHER)), f.batches)
                 assertEquals(before + 1, PDL_CACHE_COUNTER.labels("identer", "invalid").get())
@@ -301,11 +310,12 @@ class PdlIdenterServiceTest :
         ) {
             val cache = MemoryIdenterCache()
             IdenterFixture(cache).use { f ->
+                f.response = { bolk(element(CURRENT), element(OTHER, "not_found")) }
                 cache.readFailure = IOException(CURRENT)
                 val readBefore = PDL_CACHE_COUNTER.labels("identer", "read_error").get()
                 assertEquals(
                     setOf(CURRENT, OLD),
-                    f.service.hentIdenter(listOf(CURRENT))[CURRENT],
+                    f.service.hentIdenter(listOf(CURRENT, OTHER))[CURRENT],
                 )
                 assertEquals(0, cache.writes)
                 assertEquals(
@@ -317,7 +327,7 @@ class PdlIdenterServiceTest :
                 val writeBefore = PDL_CACHE_COUNTER.labels("identer", "write_error").get()
                 assertEquals(
                     setOf(CURRENT, OLD),
-                    f.service.hentIdenter(listOf(CURRENT))[CURRENT],
+                    f.service.hentIdenter(listOf(CURRENT, OTHER))[CURRENT],
                 )
                 assertEquals(
                     writeBefore + 1,
@@ -340,7 +350,7 @@ class PdlIdenterServiceTest :
                 IdenterFixture(cache).use { f ->
                     val started = TimeSource.Monotonic.markNow()
                     assertEquals(
-                        setOf(CURRENT, OLD),
+                        setOf(CURRENT),
                         withTimeout(3_000) { f.service.hentIdenter(listOf(CURRENT)) }[CURRENT],
                     )
                     assertTrue(started.elapsedNow().inWholeMilliseconds in 1_100..2_999)
@@ -435,7 +445,7 @@ class PdlIdenterServiceTest :
                 assertEquals(before + 101, IDENTER_FALLBACK_COUNTER.labels("pdl_timeout").get())
                 assertEquals(2, f.requests)
                 assertEquals(listOf(100, 100), f.batches.map { it.size })
-                assertEquals(requested.take(100).toSet(), cache.entries.keys)
+                assertTrue(cache.entries.isEmpty())
             }
         }
 
@@ -584,7 +594,9 @@ internal class IdenterFixture(
     var status = HttpStatusCode.OK
     var failure: Exception? = null
     var responseDelay = 0L
-    var response: suspend (List<String>) -> String = { bolk(element(CURRENT)) }
+    var response: suspend (List<String>) -> String = {
+        bolk(element(CURRENT, entries = listOf(entry(CURRENT, false))))
+    }
     private val engine =
         MockEngine { request ->
             requests++

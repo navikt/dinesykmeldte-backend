@@ -161,7 +161,7 @@ class ValkeyIdenterCacheTest :
                 IdenterFixture(cache).use { fixture ->
                     val started = TimeSource.Monotonic.markNow()
                     assertEquals(
-                        setOf(IDENT, OLD),
+                        setOf(IDENT),
                         fixture.service.hentIdenter(listOf(IDENT))[IDENT],
                     )
                     assertTrue(started.elapsedNow().inWholeMilliseconds in 400..1_500)
@@ -182,9 +182,10 @@ class ValkeyIdenterCacheTest :
                 IdenterFixture(cache).use { fixture ->
                     val started = TimeSource.Monotonic.markNow()
                     assertEquals(
-                        setOf(IDENT, OLD),
+                        setOf(IDENT),
                         fixture.service.hentIdenter(listOf(IDENT))[IDENT],
                     )
+                    assertEquals(1, fixture.requests)
                     assertTrue(started.elapsedNow().inWholeMilliseconds < 1_500)
                 }
             }

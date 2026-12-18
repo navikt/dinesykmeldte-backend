@@ -67,7 +67,8 @@ Kafka-topicet `dinesykmeldte-hendelser-v2` er definert i [`nais/topics/dinesykme
 - REST-kall for NL-brudd bruker lederens TokenX-token til OBO-tokenutveksling via Texas. `ESYFO_NARMESTELEDER_URL` angir tjenestens adresse, og `ESYFO_NARMESTELEDER_AUDIENCE` har formatet `<cluster>:team-esyfo:esyfo-narmesteleder`.
 - `POST /api/sykmelding/isActiveSykmelding` validerer Azure AD-token via Texas.
 - Lederen leser sykmeldinger, søknader og hendelser på alle personens folkeregisteridenter fra PDL (`hentIdenterBolk`). Det gjelder bare når relasjonen er den eneste aktive for personen i virksomheten. Ellers, og når oppslaget feiler, gjelder bare identen på relasjonen.
-- Fullstendige svar fra PDL `hentIdenterBolk` mellomlagres i en dedikert Valkey-instans i høyst fem minutter. Utløpstiden forlenges ikke ved lesing. Feil og fallback mellomlagres ikke; ved cachefeil brukes PDL (fail-open). Navn, tilgangsbeslutninger og nærmeste leder-relasjoner mellomlagres ikke.
+- Vi mellomlagrer fullstendige svar fra PDL `hentIdenterBolk` i Valkey bare når resultatet er den forespurte identen alene (inkludert `not_found`). Tilgang på tvers av identer krever et nytt PDL-oppslag, slik at vi også sjekker om det finnes aktive lederrelasjoner på nye identer.
+- Utløpstiden er høyst fem minutter og forlenges ikke ved lesing. Feil, ufullstendige svar og fallback mellomlagres ikke. Ved cachefeil brukes PDL som før. Navn, tilgangsbeslutninger og nærmeste leder-relasjoner mellomlagres ikke.
 - NAIS `accessPolicy` åpner for innkommende kall fra verifiserte klienter i manifestene, blant annet `dinesykmeldte`, `esyfo-narmesteleder`, `oppfolgingsplan-frontend`, `dialogmote-frontend` og `syfo-oppfolgingsplan-backend`.
 
 ## Utvikling

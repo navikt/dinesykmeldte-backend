@@ -44,30 +44,27 @@ class PdlIdenterService(
                 cacheWarnings.warn(CacheOperation.READ, CacheError.UNAVAILABLE)
                 null
             }
+        val hits = cacheable(cached?.hits.orEmpty())
         if (cached == null) {
             PDL_CACHE_COUNTER.labels("identer", "read_error").inc()
         } else {
             requested.forEach { ident ->
                 val result =
                     when (ident) {
-                        in cached.hits -> "hit"
+                        in hits -> "hit"
                         in cached.invalid -> "invalid"
                         else -> "miss"
                     }
                 PDL_CACHE_COUNTER.labels("identer", result).inc()
             }
         }
-        val hits = cached?.hits.orEmpty()
         val fresh = lookup(requested - hits.keys)
-        val complete =
-            fresh
-                .filterValues { it is IdenterResult.Complete }
-                .mapValues { it.value as IdenterResult.Complete }
-        if (cached != null && complete.isNotEmpty()) {
+        val toCache = cacheable(fresh)
+        if (cached != null && toCache.isNotEmpty()) {
             val written =
                 try {
                     withTimeoutOrNull(CACHE_TIMEOUT_MILLIS) {
-                        cache.write(complete)
+                        cache.write(toCache)
                         true
                     } ?: false
                 } catch (exception: CancellationException) {
@@ -112,6 +109,18 @@ class PdlIdenterService(
         }
         return resolved
     }
+
+    // A cached history could hide a competing leader relation on a newly added ident.
+    private fun cacheable(
+        results: Map<String, IdenterResult>,
+    ): Map<String, IdenterResult.Complete> =
+        buildMap {
+            results.forEach { (ident, result) ->
+                if (result is IdenterResult.Complete && result.identer.singleOrNull() == ident) {
+                    put(ident, result)
+                }
+            }
+        }
 
     private suspend fun lookup(identer: Set<String>): Map<String, IdenterResult> {
         if (identer.isEmpty()) return emptyMap()

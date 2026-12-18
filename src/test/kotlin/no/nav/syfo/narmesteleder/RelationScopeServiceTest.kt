@@ -8,6 +8,7 @@ import io.mockk.mockk
 import no.nav.syfo.application.metrics.RELATION_SCOPE_DENIED_COUNTER
 import no.nav.syfo.narmesteleder.db.NarmestelederDb
 import no.nav.syfo.narmesteleder.db.NarmestelederDbModel
+import no.nav.syfo.pdl.client.model.IdenterResult
 import no.nav.syfo.pdl.service.IdenterFixture
 import no.nav.syfo.pdl.service.MemoryIdenterCache
 import no.nav.syfo.pdl.service.PdlIdenterService
@@ -137,25 +138,51 @@ class RelationScopeServiceTest :
             assertEquals(before + 2, RELATION_SCOPE_DENIED_COUNTER.get())
         }
 
-        test("warm identer cache never caches revocation or competing active relations") {
-            IdenterFixture(MemoryIdenterCache()).use { fixture ->
+        test("a cached history must not hide a competing relation on a new ident") {
+            val cache = MemoryIdenterCache()
+            cache.write(mapOf(current to IdenterResult.Complete(identer, "found")))
+            IdenterFixture(cache).use { fixture ->
+                fixture.response = {
+                    """{"data":{"hentIdenterBolk":[{"ident":"$current","code":"ok","identer":[
+                    {"ident":"$current","historisk":true,"gruppe":"FOLKEREGISTERIDENT"},
+                    {"ident":"$old","historisk":true,"gruppe":"FOLKEREGISTERIDENT"},
+                    {"ident":"$other","historisk":false,"gruppe":"FOLKEREGISTERIDENT"}]}]}}"""
+                }
+                coEvery { db.finnNarmestelederkoblinger(leader.lederFnr, null, null) } returns
+                    listOf(leader)
+                coEvery { db.finnAktiveRelasjoner(identer, setOf("org")) } returns listOf(leader)
+                coEvery { db.finnAktiveRelasjoner(identer + other, setOf("org")) } returns
+                    listOf(leader, former.copy(pasientFnr = other))
+
+                val scopeService = RelationScopeService(db, fixture.service)
+                val scope = scopeService.forLeder(leader.lederFnr).single()
+                assertEquals(setOf(current), scope.identer)
+                coVerify { db.finnAktiveRelasjoner(identer + other, setOf("org")) }
+            }
+        }
+
+        test("multi-ident results are not cached and live relations still restrict scope") {
+            val cache = MemoryIdenterCache()
+            IdenterFixture(cache).use { fixture ->
                 fixture.response = {
                     """{"data":{"hentIdenterBolk":[{"ident":"$current","code":"ok","identer":[
                     {"ident":"$current","historisk":false,"gruppe":"FOLKEREGISTERIDENT"},
                     {"ident":"$old","historisk":true,"gruppe":"FOLKEREGISTERIDENT"}]}]}}"""
                 }
-                val warmService = RelationScopeService(db, fixture.service)
+                val scopeService = RelationScopeService(db, fixture.service)
                 coEvery { db.finnNarmestelederkoblinger(leader.lederFnr, null, null) } returns
                     listOf(leader)
                 coEvery { db.finnAktiveRelasjoner(identer, setOf("org")) } returns listOf(leader)
-                assertEquals(identer, warmService.forLeder(leader.lederFnr).single().identer)
+                assertEquals(identer, scopeService.forLeder(leader.lederFnr).single().identer)
                 coEvery { db.finnAktiveRelasjoner(identer, setOf("org")) } returns
                     listOf(leader, former)
-                assertEquals(setOf(current), warmService.forLeder(leader.lederFnr).single().identer)
+                val restricted = scopeService.forLeder(leader.lederFnr).single()
+                assertEquals(setOf(current), restricted.identer)
                 coEvery { db.finnNarmestelederkoblinger(leader.lederFnr, null, null) } returns
                     emptyList()
-                assertTrue(warmService.forLeder(leader.lederFnr).isEmpty())
-                assertEquals(1, fixture.requests)
+                assertTrue(scopeService.forLeder(leader.lederFnr).isEmpty())
+                assertEquals(2, fixture.requests)
+                assertTrue(cache.entries.isEmpty())
                 coVerify(exactly = 2) { db.finnAktiveRelasjoner(identer, setOf("org")) }
             }
         }
