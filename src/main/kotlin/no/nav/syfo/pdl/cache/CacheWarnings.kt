@@ -2,6 +2,7 @@ package no.nav.syfo.pdl.cache
 
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.minutes
 
 internal enum class CacheOperation { READ, WRITE, DECODE, CLOSE }
 
@@ -19,7 +20,7 @@ internal class CacheWarnings {
         val now = System.nanoTime()
         val next = nextWarning.get()
         if (next != 0L && now - next < 0) return
-        if (!nextWarning.compareAndSet(next, now + 60_000_000_000L)) return
+        if (!nextWarning.compareAndSet(next, now + 1.minutes.inWholeNanoseconds)) return
         log
             .atWarn()
             .addKeyValue("operation", operation.name.lowercase())

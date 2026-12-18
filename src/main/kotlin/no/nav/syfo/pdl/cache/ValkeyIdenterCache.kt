@@ -18,16 +18,21 @@ import java.time.Duration
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocketFactory
 
+private const val MAX_TTL_SECONDS = 300L
+private const val MAX_POOL_SIZE = 8
+private const val POOL_WAIT_MILLIS = 100L
+private const val IO_TIMEOUT_MILLIS = 500
+
 class ValkeyIdenterCache(
     private val pool: JedisPool,
-    private val ttlSeconds: Long = 300,
+    private val ttlSeconds: Long = MAX_TTL_SECONDS,
 ) : IdenterCache,
     AutoCloseable {
     private val mapper = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
     private val warnings = CacheWarnings()
 
     init {
-        require(ttlSeconds in 1..300)
+        require(ttlSeconds in 1..MAX_TTL_SECONDS)
     }
 
     override suspend fun read(identer: Set<String>): IdenterCacheRead =
@@ -120,10 +125,10 @@ class ValkeyIdenterCache(
         ): JedisPool {
             val poolConfig =
                 GenericObjectPoolConfig<Jedis>().apply {
-                    maxTotal = 8
-                    maxIdle = 8
+                    maxTotal = MAX_POOL_SIZE
+                    maxIdle = MAX_POOL_SIZE
                     minIdle = 0
-                    setMaxWait(Duration.ofMillis(100))
+                    setMaxWait(Duration.ofMillis(POOL_WAIT_MILLIS))
                     // No validation roundtrips or background connection creation.
                     testOnBorrow = false
                     testWhileIdle = false
@@ -131,8 +136,8 @@ class ValkeyIdenterCache(
             val clientConfig =
                 DefaultJedisClientConfig
                     .builder()
-                    .connectionTimeoutMillis(500)
-                    .socketTimeoutMillis(500)
+                    .connectionTimeoutMillis(IO_TIMEOUT_MILLIS)
+                    .socketTimeoutMillis(IO_TIMEOUT_MILLIS)
                     .user(config.username)
                     .password(config.password)
                     .ssl(config.tls)

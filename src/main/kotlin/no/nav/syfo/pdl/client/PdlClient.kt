@@ -171,13 +171,15 @@ private fun GetIdenterResponse.toIdenterResults(
                 val entries = element.identer.orEmpty()
                 val folkeregisteridenter =
                     entries.filterNotNull().filter { it.gruppe == "FOLKEREGISTERIDENT" }
+                val hasRequiredFields =
+                    entries.none { it?.gruppe.isNullOrBlank() } &&
+                        folkeregisteridenter.all {
+                            !it.ident.isNullOrBlank() && it.historisk != null
+                        }
                 val resolved = folkeregisteridenter.mapNotNull { it.ident }.toSet()
                 if (
-                    entries.none { it?.gruppe.isNullOrBlank() } &&
+                    hasRequiredFields &&
                     folkeregisteridenter.count { it.historisk == false } == 1 &&
-                    folkeregisteridenter.all {
-                        !it.ident.isNullOrBlank() && it.historisk != null
-                    } &&
                     ident in resolved
                 ) {
                     IdenterResult.Complete(resolved, "found")
