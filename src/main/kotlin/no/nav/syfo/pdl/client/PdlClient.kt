@@ -24,12 +24,20 @@ import no.nav.syfo.pdl.client.model.GetPersonVariables
 import no.nav.syfo.pdl.client.model.IdenterFailureReason
 import no.nav.syfo.pdl.client.model.IdenterResult
 import no.nav.syfo.pdl.exceptions.PdlRequestFailedException
+import no.nav.syfo.pdl.service.isRetryableGraphQlResponse
+import no.nav.syfo.pdl.service.toPdlPersonoppslagErrorCode
 import org.intellij.lang.annotations.Language
 import java.io.IOException
 
 // Keep requests below PDL's maximum of 1000 identer per bolk.
 internal const val IDENTER_BATCH_SIZE = 100
 internal const val IDENTER_LOOKUP_TIMEOUT_MILLIS = 5_000L
+
+internal fun Exception.isLookupTimeout() =
+    this is HttpRequestTimeoutException ||
+        this is ConnectTimeoutException ||
+        this is SocketTimeoutException ||
+        this is java.net.SocketTimeoutException
 
 @Language("GraphQL")
 private val getIdenterQuery =
@@ -65,13 +73,14 @@ class PdlClient(
         identer: Collection<String>,
         token: String,
         timeoutMillis: Long = IDENTER_LOOKUP_TIMEOUT_MILLIS,
+        forDeletion: Boolean = false,
     ): Map<String, IdenterResult> {
         val requested = identer.distinct()
         val results = mutableMapOf<String, IdenterResult>()
         // Keep completed chunks outside the timeout scope so they survive its cancellation.
         withTimeoutOrNull(timeoutMillis) {
             requested.chunked(IDENTER_BATCH_SIZE).forEach { batch ->
-                results.putAll(hentIdenterBatch(batch, token))
+                results.putAll(hentIdenterBatch(batch, token, forDeletion))
             }
         }
         return requested.associateWith { ident ->
@@ -82,6 +91,7 @@ class PdlClient(
     private suspend fun hentIdenterBatch(
         identer: List<String>,
         token: String,
+        forDeletion: Boolean,
     ): Map<String, IdenterResult> {
         try {
             val response =
@@ -100,28 +110,28 @@ class PdlClient(
                 }
             if (!response.status.isSuccess()) {
                 response.bodyAsChannel().cancel(null)
+                val retryable = PdlRequestFailedException(response.status.value).retryable
                 return identer.associateWith {
                     IdenterResult.Failure(
                         IdenterFailureReason.HTTP_ERROR,
+                        retryable = retryable,
                     )
                 }
             }
-            return response.body<GetIdenterResponse>().toIdenterResults(identer)
+            return response.body<GetIdenterResponse>().toIdenterResults(identer, forDeletion)
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             // Never retain or log causes: HTTP/JSON exceptions can contain the raw bolk body.
             val reason =
-                when (exception) {
-                    is HttpRequestTimeoutException,
-                    is ConnectTimeoutException,
-                    is SocketTimeoutException,
-                    is java.net.SocketTimeoutException,
-                    -> IdenterFailureReason.TIMEOUT
-                    is IOException -> IdenterFailureReason.IO_ERROR
+                when {
+                    exception.isLookupTimeout() -> IdenterFailureReason.TIMEOUT
+                    exception is IOException -> IdenterFailureReason.IO_ERROR
                     else -> IdenterFailureReason.INCOMPLETE
                 }
-            return identer.associateWith { IdenterResult.Failure(reason) }
+            val retryable =
+                reason == IdenterFailureReason.TIMEOUT || exception is java.net.ConnectException
+            return identer.associateWith { IdenterResult.Failure(reason, retryable) }
         }
     }
 
@@ -155,6 +165,7 @@ class PdlClient(
 
 private fun GetIdenterResponse.toIdenterResults(
     requested: List<String>,
+    forDeletion: Boolean,
 ): Map<String, IdenterResult> {
     val elements =
         data
@@ -162,6 +173,13 @@ private fun GetIdenterResponse.toIdenterResults(
             .orEmpty()
             .filterNotNull()
             .groupBy { it.ident }
+    val graphQlFailure =
+        errors?.takeIf { it.isNotEmpty() }?.let {
+            IdenterResult.Failure(
+                IdenterFailureReason.GRAPHQL_ERROR,
+                retryable = it.toPdlPersonoppslagErrorCode().isRetryableGraphQlResponse(),
+            )
+        }
     return requested.associateWith { ident ->
         val element = elements[ident]?.singleOrNull()
         when (element?.code) {
@@ -176,7 +194,15 @@ private fun GetIdenterResponse.toIdenterResults(
                             "FOLKEREGISTERIDENT"
                     }
                 val resolved = folkeregisteridenter.mapNotNull { it.ident }.toSet()
-                if (
+                // A partial response can support a read, but cannot prove absence for deletion.
+                if (forDeletion && graphQlFailure != null) {
+                    graphQlFailure
+                } else if (
+                    forDeletion &&
+                    (entries?.size != resolved.size || resolved.any { it.isBlank() })
+                ) {
+                    IdenterResult.Failure(IdenterFailureReason.INCOMPLETE)
+                } else if (
                     entries != null &&
                     folkeregisteridenter.count { it.historisk == false } == 1 &&
                     folkeregisteridenter.all { it.ident != null && it.historisk != null } &&
@@ -188,13 +214,11 @@ private fun GetIdenterResponse.toIdenterResults(
                 }
             }
             else ->
-                IdenterResult.Failure(
-                    if (!errors.isNullOrEmpty()) {
-                        IdenterFailureReason.GRAPHQL_ERROR
-                    } else {
-                        IdenterFailureReason.INCOMPLETE
-                    },
-                )
+                graphQlFailure
+                    ?: IdenterResult.Failure(
+                        IdenterFailureReason.INCOMPLETE,
+                        retryable = element?.code == "server_error",
+                    )
         }
     }
 }

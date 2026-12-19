@@ -1,18 +1,25 @@
 package no.nav.syfo.pdl.service
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import no.nav.syfo.application.metrics.IDENTER_FALLBACK_COUNTER
 import no.nav.syfo.application.metrics.IDENTER_LOOKUP_COUNTER
 import no.nav.syfo.azuread.AccessTokenClient
+import no.nav.syfo.azuread.AccessTokenRequestFailedException
+import no.nav.syfo.common.exception.ServiceUnavailableException
+import no.nav.syfo.pdl.client.IDENTER_BATCH_SIZE
 import no.nav.syfo.pdl.client.IDENTER_LOOKUP_TIMEOUT_MILLIS
 import no.nav.syfo.pdl.client.PdlClient
+import no.nav.syfo.pdl.client.isLookupTimeout
 import no.nav.syfo.pdl.client.model.IdenterFailureReason
 import no.nav.syfo.pdl.client.model.IdenterResult
 import no.nav.syfo.util.logger
 import kotlin.time.TimeSource
 
 private const val ACCESS_TOKEN_TIMEOUT_MILLIS = 2_000L
+private const val FIRST_RETRY_DELAY_MILLIS = 250L
+private const val SECOND_RETRY_DELAY_MILLIS = 500L
 
 class PdlIdenterService(
     private val pdlClient: PdlClient,
@@ -54,7 +61,22 @@ class PdlIdenterService(
         return resolved
     }
 
-    private suspend fun lookup(identer: Set<String>): Map<String, IdenterResult> {
+    suspend fun lookupForDeletion(batch: Set<String>): Map<String, IdenterResult> {
+        require(batch.size <= IDENTER_BATCH_SIZE)
+        val results = lookup(batch, forDeletion = true).toMutableMap()
+        for (backoff in listOf(FIRST_RETRY_DELAY_MILLIS, SECOND_RETRY_DELAY_MILLIS)) {
+            val pending = results.filterValues { it is IdenterResult.Failure && it.retryable }.keys
+            if (pending.isEmpty()) break
+            delay(backoff)
+            results.putAll(lookup(pending, forDeletion = true))
+        }
+        return results
+    }
+
+    private suspend fun lookup(
+        identer: Set<String>,
+        forDeletion: Boolean = false,
+    ): Map<String, IdenterResult> {
         if (identer.isEmpty()) return emptyMap()
         val started = TimeSource.Monotonic.markNow()
         val token =
@@ -64,10 +86,18 @@ class PdlIdenterService(
                 }
             } catch (exception: CancellationException) {
                 throw exception
-            } catch (_: Exception) {
-                null
+            } catch (exception: Exception) {
+                val retryable =
+                    when (exception) {
+                        is AccessTokenRequestFailedException -> exception.retryable
+                        is ServiceUnavailableException, is java.net.ConnectException -> true
+                        else -> exception.isLookupTimeout()
+                    }
+                return identer.associateWith {
+                    IdenterResult.Failure(IdenterFailureReason.ACCESS_TOKEN_FAILED, retryable)
+                }
             } ?: return identer.associateWith {
-                IdenterResult.Failure(IdenterFailureReason.ACCESS_TOKEN_FAILED)
+                IdenterResult.Failure(IdenterFailureReason.ACCESS_TOKEN_FAILED, retryable = true)
             }
         return try {
             pdlClient.hentIdenter(
@@ -75,6 +105,7 @@ class PdlIdenterService(
                 token,
                 timeoutMillis =
                     IDENTER_LOOKUP_TIMEOUT_MILLIS - started.elapsedNow().inWholeMilliseconds,
+                forDeletion = forDeletion,
             )
         } catch (exception: CancellationException) {
             throw exception

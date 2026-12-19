@@ -57,5 +57,6 @@ sealed interface IdenterResult {
 
     class Failure(
         val reason: IdenterFailureReason,
+        val retryable: Boolean = reason == IdenterFailureReason.TIMEOUT,
     ) : IdenterResult
 }

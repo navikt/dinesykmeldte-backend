@@ -406,7 +406,7 @@ class PdlIdenterServiceTest :
         }
     })
 
-private class IdenterFixture : AutoCloseable {
+internal class IdenterFixture : AutoCloseable {
     val tokens = mockk<AccessTokenClient>()
     var requests = 0
     val batches = mutableListOf<List<String>>()
@@ -456,10 +456,10 @@ private class IdenterFixture : AutoCloseable {
     override fun close() = http.close()
 }
 
-private fun bolk(vararg elements: String) =
+internal fun bolk(vararg elements: String) =
     """{"data":{"hentIdenterBolk":[${elements.joinToString(",")}]}}"""
 
-private fun element(
+internal fun element(
     ident: String,
     code: String = "ok",
     entries: List<String>? =
@@ -469,7 +469,7 @@ private fun element(
     return """{"ident":"$ident","code":"$code","identer":$serializedEntries}"""
 }
 
-private fun entry(
+internal fun entry(
     ident: String,
     historisk: Boolean,
     gruppe: String = "FOLKEREGISTERIDENT",

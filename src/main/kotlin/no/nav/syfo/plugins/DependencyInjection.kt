@@ -12,6 +12,7 @@ import no.nav.syfo.application.leaderelection.LeaderElection
 import no.nav.syfo.azuread.AccessTokenClient
 import no.nav.syfo.common.delete.DeleteDataDb
 import no.nav.syfo.common.delete.DeleteDataService
+import no.nav.syfo.common.delete.DeleteDataUseCase
 import no.nav.syfo.common.kafka.CommonKafkaService
 import no.nav.syfo.dinesykmeldte.service.DineSykmeldteService
 import no.nav.syfo.hendelser.HendelserService
@@ -112,7 +113,8 @@ private fun servicesModule() =
         single { MineSykmeldteDb(get()) }
         single { MineSykmeldteService(get(), get()) }
         single { LeaderElection(get(), env().electorPath) }
-        single { DeleteDataService(DeleteDataDb(get()), get()) }
+        single { DeleteDataUseCase(DeleteDataDb(get()), get()) }
+        single { DeleteDataService(get(), get()) }
         single { DineSykmeldteService(get(), get()) }
     }
 

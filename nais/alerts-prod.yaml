@@ -28,6 +28,18 @@ spec:
               Sjekk reason-labelen på dinesykmeldte_backend_identer_fallback_total for feil ved
               access-token, timeout eller HTTP-feil. Sjekk PDL-status og Behandlingsnummer/tilgang B426
               for hentIdenterBolk. Ikke logg eller del identer.
+        - alert: DinesykmeldteUavklartSletting
+          expr: >
+            sum((max_over_time(dinesykmeldte_backend_hendelse_cleanup_unresolved_runs_total{app="dinesykmeldte-backend",namespace="team-esyfo"}[30h])
+            - min_over_time(dinesykmeldte_backend_hendelse_cleanup_unresolved_runs_total{app="dinesykmeldte-backend",namespace="team-esyfo"}[30h]))
+            unless resets(dinesykmeldte_backend_hendelse_cleanup_unresolved_runs_total{app="dinesykmeldte-backend",namespace="team-esyfo"}[30h]) > 0) >= 2
+          labels:
+            namespace: team-esyfo
+            severity: warning
+          annotations:
+            summary: Minst to slettejobber har beholdt hendelser etter uavklarte identoppslag de siste 30 timene.
+            consequence: Hendelser kan bli lagret lenger enn nødvendig.
+            action: Sjekk reason på dinesykmeldte_backend_hendelse_cleanup_deferred_total og tilgangen til PDL (B426). Ikke logg eller del identer.
     - name: dinesykmeldte-backend-kafka
       rules:
         # CommonKafkaService melder seg av topicene, venter 10 sekunder og prøver på nytt når en
