@@ -11,4 +11,14 @@ data class SykmeldingStatusKafkaEventDTO(
     val sporsmals: List<SporsmalOgSvarDTO>? = null,
     val erSvarOppdatering: Boolean? = null,
     val tidligereArbeidsgiver: TidligereArbeidsgiverDTO? = null,
+    val brukerSvar: BrukerSvarDTO? = null,
+)
+
+data class BrukerSvarDTO(
+    val riktigNarmesteLeder: SporsmalSvarDTO? = null,
+)
+
+data class SporsmalSvarDTO(
+    val sporsmaltekst: String,
+    val svar: String,
 )

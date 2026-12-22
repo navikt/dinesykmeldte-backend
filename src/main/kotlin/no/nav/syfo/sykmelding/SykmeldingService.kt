@@ -4,6 +4,12 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import kotlinx.coroutines.CancellationException
 import no.nav.syfo.application.metrics.SYKMELDING_TOPIC_ACTION_COUNTER
 import no.nav.syfo.application.metrics.SYKMELDING_TOPIC_COUNTER
+import no.nav.syfo.narmesteledervarsel.application.ScheduleSykmeldingVarselCommand
+import no.nav.syfo.narmesteledervarsel.application.ScheduleSykmeldingVarselUseCase
+import no.nav.syfo.narmesteledervarsel.domain.JaNei
+import no.nav.syfo.narmesteledervarsel.domain.SendtSykmeldingHendelse
+import no.nav.syfo.narmesteledervarsel.infrastructure.NarmestelederVarselMetrics
+import no.nav.syfo.narmesteledervarsel.infrastructure.SykmeldingVarselNotEvaluatedReason
 import no.nav.syfo.pdl.exceptions.NameNotFoundInPdlException
 import no.nav.syfo.pdl.exceptions.PdlPersonoppslagFailedException
 import no.nav.syfo.pdl.model.formatName
@@ -16,6 +22,7 @@ import no.nav.syfo.sykmelding.db.SykmeldtDbModel
 import no.nav.syfo.sykmelding.kafka.model.SendtSykmeldingKafkaMessage
 import no.nav.syfo.sykmelding.model.SykmeldingMapper.Companion.toSykmeldingDbModel
 import no.nav.syfo.sykmelding.model.sykmelding.arbeidsgiver.SykmeldingsperiodeAGDTO
+import no.nav.syfo.sykmelding.model.sykmeldingstatus.ShortNameDTO
 import no.nav.syfo.util.logger
 import no.nav.syfo.util.objectMapper
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -26,6 +33,7 @@ class SykmeldingService(
     private val pdlPersonService: PdlPersonService,
     private val syfoSyketilfelleClient: SyfoSyketilfelleClient,
     private val cluster: String,
+    private val scheduleSykmeldingVarsel: ScheduleSykmeldingVarselUseCase,
 ) {
     private val log = logger()
 
@@ -80,7 +88,11 @@ class SykmeldingService(
                 SYKMELDING_TOPIC_ACTION_COUNTER.labels("tombstone").inc()
                 log.info("sykmelding_topic_action_counter.tombstone")
             }
+
             else -> {
+                if (sykmelding.erSvarOppdatering) {
+                    scheduleSykmeldingVarsel.execute(sykmelding.toVarselCommand())
+                }
                 handleSendtSykmelding(sykmelding, sykmeldingId, existingSykmelding)
             }
         }
@@ -93,20 +105,56 @@ class SykmeldingService(
         existingSykmelding: SykmeldingInfo?,
     ) {
         val sisteTom = finnSisteTom(sykmelding.sykmelding.sykmeldingsperioder)
-        if (sisteTom.isAfter(LocalDate.now().minusMonths(4))) {
-            if (sykmelding.event.arbeidsgiver == null) {
-                throw IllegalStateException(
-                    "Mottatt sendt sykmelding uten arbeidsgiver, $sykmeldingId",
-                )
-            }
-            sykmeldingDb.insertOrUpdateSykmelding(toSykmeldingDbModel(sykmelding, sisteTom))
-            updateSykmeldt(sykmelding.kafkaMetadata.fnr)
-            SYKMELDING_TOPIC_ACTION_COUNTER.labels("upsert").inc()
-            log.info("sykmelding_topic_action_counter.upsert")
-        } else if (existingSykmelding != null) {
+        if (!sisteTom.isAfter(LocalDate.now().minusMonths(4))) {
+            handleOutdatedSykmelding(sykmelding, existingSykmelding)
+            return
+        }
+
+        if (sykmelding.event.arbeidsgiver == null) {
+            throw IllegalStateException(
+                "Mottatt sendt sykmelding uten arbeidsgiver, $sykmeldingId",
+            )
+        }
+
+        sykmeldingDb.insertOrUpdateSykmelding(toSykmeldingDbModel(sykmelding, sisteTom))
+        updateSykmeldtBeforeVarsel(sykmelding)
+
+        if (!sykmelding.erSvarOppdatering) {
+            scheduleSykmeldingVarsel.execute(sykmelding.toVarselCommand())
+        }
+
+        SYKMELDING_TOPIC_ACTION_COUNTER.labels("upsert").inc()
+        log.info("sykmelding_topic_action_counter.upsert")
+    }
+
+    private suspend fun handleOutdatedSykmelding(
+        sykmelding: SendtSykmeldingKafkaMessage,
+        existingSykmelding: SykmeldingInfo?,
+    ) {
+        if (!sykmelding.erSvarOppdatering) {
+            varselNotEvaluated(SykmeldingVarselNotEvaluatedReason.SYKMELDING_OUTDATED)
+        }
+        if (existingSykmelding != null) {
             deleteSykmelding(existingSykmelding.sykmeldingId, existingSykmelding)
             SYKMELDING_TOPIC_ACTION_COUNTER.labels("delete").inc()
             log.info("sykmelding_topic_action_counter.delete")
+        }
+    }
+
+    private suspend fun updateSykmeldtBeforeVarsel(sykmelding: SendtSykmeldingKafkaMessage) {
+        try {
+            updateSykmeldt(sykmelding.kafkaMetadata.fnr)
+        } catch (ex: NameNotFoundInPdlException) {
+            if (!sykmelding.erSvarOppdatering) {
+                varselNotEvaluated(SykmeldingVarselNotEvaluatedReason.NAME_NOT_FOUND_IN_PDL)
+            }
+            throw ex
+        } catch (ex: SyketilfelleNotFoundException) {
+            // Outside dev the record is retried, so it is not an intentional skip.
+            if (!sykmelding.erSvarOppdatering && cluster == "dev-gcp") {
+                varselNotEvaluated(SykmeldingVarselNotEvaluatedReason.SYKETILFELLE_NOT_FOUND)
+            }
+            throw ex
         }
     }
 
@@ -125,7 +173,10 @@ class SykmeldingService(
         val sykmeldingInfos = sykmeldingDb.getSykmeldingInfos(fnr)
 
         when (val latestSykmelding = sykmeldingInfos.maxByOrNull { it.latestTom }) {
-            null -> sykmeldingDb.deleteSykmeldt(fnr)
+            null -> {
+                sykmeldingDb.deleteSykmeldt(fnr)
+            }
+
             else -> {
                 val person =
                     pdlPersonService.getPerson(fnr = fnr)
@@ -149,6 +200,9 @@ class SykmeldingService(
         }
     }
 
+    private fun varselNotEvaluated(reason: SykmeldingVarselNotEvaluatedReason) =
+        NarmestelederVarselMetrics.recordNotEvaluated(reason)
+
     fun getActiveSendtSykmeldingsperioder(
         fnr: String,
         orgnummer: String,
@@ -163,3 +217,32 @@ class SykmeldingService(
         perioder.maxByOrNull { it.tom }?.tom
             ?: throw IllegalStateException("Skal ikke kunne ha periode uten tom")
 }
+
+private val SendtSykmeldingKafkaMessage.erSvarOppdatering: Boolean
+    get() = event.erSvarOppdatering == true
+
+private fun SendtSykmeldingKafkaMessage.toVarselCommand() =
+    ScheduleSykmeldingVarselCommand(
+        hendelse =
+            SendtSykmeldingHendelse(
+                sykmeldingId = event.sykmeldingId,
+                statusEvent = event.statusEvent,
+                eventTimestamp = event.timestamp.toInstant(),
+                erSvarOppdatering = erSvarOppdatering,
+                riktigNarmesteLeder =
+                    event.brukerSvar
+                        ?.riktigNarmesteLeder
+                        ?.svar
+                        .toJaNei(),
+                nyNarmesteLeder =
+                    event.sporsmals
+                        ?.firstOrNull { it.shortName == ShortNameDTO.NY_NARMESTE_LEDER }
+                        ?.svar
+                        .toJaNei(),
+            ),
+        fnr = kafkaMetadata.fnr,
+        orgnummer = event.arbeidsgiver?.orgnummer,
+        tidligsteFom = sykmelding.sykmeldingsperioder.minOfOrNull { it.fom },
+    )
+
+private fun String?.toJaNei(): JaNei? = JaNei.entries.firstOrNull { it.name == this }
