@@ -1,5 +1,6 @@
 package no.nav.syfo.narmesteledervarsel.infrastructure
 
+import com.fasterxml.jackson.module.kotlin.readValue
 import no.nav.syfo.application.database.transaction
 import no.nav.syfo.application.outbox.db.cancelPendingOutboxMessages
 import no.nav.syfo.application.outbox.db.enqueueOutboxMessage
@@ -7,6 +8,8 @@ import no.nav.syfo.application.outbox.domain.NewOutboxMessage
 import no.nav.syfo.application.outbox.domain.OutboxMessageType
 import no.nav.syfo.narmesteledervarsel.application.ActiveNarmestelederLookup
 import no.nav.syfo.narmesteledervarsel.application.NewSykmeldingVarsel
+import no.nav.syfo.narmesteledervarsel.application.SendtSykmelding
+import no.nav.syfo.narmesteledervarsel.application.SendtSykmeldingLookup
 import no.nav.syfo.narmesteledervarsel.application.SykefravaerStartLookup
 import no.nav.syfo.narmesteledervarsel.application.SykmeldingVarselQueue
 import no.nav.syfo.narmesteledervarsel.domain.CancellationReason
@@ -27,10 +30,14 @@ internal enum class NarmestelederVarselMessageType(
     SYKMELDING_VARSEL("NARMESTELEDER_SYKMELDING_VARSEL"),
 }
 
-private data class SykmeldingVarselPayload(
+internal data class SykmeldingVarselPayload(
     val eventTimestamp: Instant,
 ) {
     fun toJson(): String = objectMapper.writeValueAsString(this)
+
+    companion object {
+        fun fromJson(json: String): SykmeldingVarselPayload = objectMapper.readValue(json)
+    }
 }
 
 class ExposedSykmeldingVarselQueue(
@@ -69,6 +76,12 @@ private object NarmestelederReadTable : Table("narmesteleder") {
     val orgnummer = varchar("orgnummer", 255)
 }
 
+private object SykmeldingReadTable : Table("sykmelding") {
+    val sykmeldingId = varchar("sykmelding_id", 255)
+    val pasientFnr = varchar("pasient_fnr", 255)
+    val orgnummer = varchar("orgnummer", 255)
+}
+
 private object SykmeldtReadTable : Table("sykmeldt") {
     val pasientFnr = varchar("pasient_fnr", 255)
     val startdatoSykefravaer = date("startdato_sykefravaer")
@@ -102,5 +115,23 @@ class ExposedSykefravaerStartLookup(
                 .where { SykmeldtReadTable.pasientFnr eq fnr }
                 .singleOrNull()
                 ?.get(SykmeldtReadTable.startdatoSykefravaer)
+        }
+}
+
+class ExposedSendtSykmeldingLookup(
+    private val database: Database,
+) : SendtSykmeldingLookup {
+    override suspend fun find(sykmeldingId: String): SendtSykmelding? =
+        database.transaction {
+            SykmeldingReadTable
+                .select(SykmeldingReadTable.pasientFnr, SykmeldingReadTable.orgnummer)
+                .where { SykmeldingReadTable.sykmeldingId eq sykmeldingId }
+                .singleOrNull()
+                ?.let {
+                    SendtSykmelding(
+                        it[SykmeldingReadTable.pasientFnr],
+                        it[SykmeldingReadTable.orgnummer],
+                    )
+                }
         }
 }

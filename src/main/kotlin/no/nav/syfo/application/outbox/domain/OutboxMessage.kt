@@ -27,6 +27,22 @@ data class NewOutboxMessage(
     }
 }
 
+/** A row claimed by one worker. Later state changes must present [claimToken]. */
+data class ClaimedOutboxMessage(
+    val uuid: UUID,
+    val messageType: OutboxMessageType,
+    val dedupKey: String,
+    val externalRef: String,
+    val payload: String,
+    val failureCount: Int,
+    val claimToken: UUID,
+    val leaseUntil: Instant,
+) {
+    override fun toString(): String =
+        "ClaimedOutboxMessage(uuid=$uuid, messageType=${messageType.value}, " +
+            "failureCount=$failureCount, leaseUntil=$leaseUntil)"
+}
+
 /** Implemented by an adapter-owned enum whose [value] is the stable database contract. */
 interface OutboxMessageType {
     val value: String

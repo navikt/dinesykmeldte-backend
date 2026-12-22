@@ -31,6 +31,9 @@ enum class SkipReason {
 
 enum class CancellationReason {
     WRONG_LEADER,
+    EXPIRED,
+    SYKMELDING_DELETED,
+    NO_ACTIVE_NARMESTELEDER,
 }
 
 sealed interface SykmeldingVarselDecision {
